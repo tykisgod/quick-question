@@ -100,4 +100,4 @@ ${CLAUDE_PLUGIN_ROOT}/bin/qq-run-record.py record --project . --stage doc_drift 
 ## Notes
 
 - Design docs represent the vision, code represents reality — many "missing" items may be normal for phased development, don't mark everything as P0
-- Distinguish four situations: **outdated docs** (code is correct, docs need updating), **missing features** (docs are correct, code not yet built), **actual bugs** (code behavior is clearly wrong), **unrequested protections or restrictions** (only in code; the user's decision)
+- Distinguish four situations: **outdated docs** (code is correct, docs need updating), **missing features** (docs are correct, code not yet built), **actual bugs** (code behavior is clearly wrong), **unrequested protections or restrictions** (only in code; the user's decision). Which side wins in each, while building rather than afterwards: [`shared/spec-sync.md`](../../shared/spec-sync.md) §Which side wins

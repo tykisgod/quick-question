@@ -82,13 +82,14 @@ Send the plan to review (one round of `/qq:codex-plan-review` or `/qq:claude-pla
 `/qq:execute` keeps its worktree guard, resume check, preflight, compile and checkpoint commands, and its §5 Completion. What changes, in its §4:
 
 - **Each slice:** write its check and run it to see it fail for the reason the plan gives (red). Then implement until the check and the compile pass (green). Then re-read the checklist items the slice covers and note which are met, with the evidence.
+- **The spec** (the project's design, architecture or interface docs; not the approved acceptance checklist, which changes only with the user's OK), for work above the trivially-small line ([`large-work.md`](large-work.md) §When to use): before each slice, read what changed in the spec since you last read it ([`spec-sync.md`](spec-sync.md) §Before each step), and put every detail the slice settles that the spec does not settle, or settles differently, on the write-back list as it happens ([`spec-sync.md`](spec-sync.md) §Write-back list); code that departs from a rule the user decided goes back to the rule ([`spec-sync.md`](spec-sync.md) §Which side wins).
 - **No review subagents per phase.** Implementation subagents are still fine for independent slices.
 - **Look it up first** when a slice uses an engine API, package or engine feature for the first time, builds something many have built before (pathfinding, save data, physics, a UI framework, netcode), or an error has survived one round of debugging: check public practice before writing more code, and note what you used in the plan or the commit message.
 - **Re-read the checklist** after writing the plan, when dispatching a subagent, after a context compaction, at the end of each slice, and before handing off. A subagent's prompt contains the checklist verbatim and the line "Findings outside the checklist: note them, don't act on them."
 - **Checklist changes** go to the user first; never drop or reword an item on your own.
 - **Time:** when a slice has taken more than twice its estimate, tell the user what is taking long and the new estimate before going on.
 
-When all slices are done, finish with `/qq:execute` §5 as written: the seams grep, then `qq-execute-checkpoint.py clear --project .` (without it the checkpoint stays `running` and `/qq:go` keeps sending the work back to `/qq:execute`), the summary, and the handoff to the code review with `--spec <design-doc> --spec <plan>`.
+When all slices are done and the work has a write-back list, merge it into the spec first ([`spec-sync.md`](spec-sync.md) §Merging back into the spec), so the code review's `--spec` compares the merged spec with the code (pass that spec with `--spec` too). Then finish with `/qq:execute` §5 as written: the seams grep, then `qq-execute-checkpoint.py clear --project .` (without it the checkpoint stays `running` and `/qq:go` keeps sending the work back to `/qq:execute`), the summary, and the handoff to the code review with `--spec <design-doc> --spec <plan>`.
 
 ## Code review
 
@@ -102,15 +103,19 @@ When all slices are done, finish with `/qq:execute` §5 as written: the seams gr
 
 ## Closeout
 
-Before the work is handed over, dispatch one agent that did not take part in the work (Agent tool, `subagent_type: "general-purpose"`, `model: "opus"`). Its prompt holds the checklist verbatim and the design and plan paths, and tells it to:
+Before the work is handed over, dispatch one agent that did not take part in the work (Agent tool, `subagent_type: "general-purpose"`, `model: "opus"`). Its prompt holds the checklist verbatim and the design and plan paths (and, where they exist, the base commit, the code under review (its commit, or the working tree), the test command, the write-back list, the spec before and after the merge-back, and the question log), and tells it to:
 
 - measure the Outcome's number first and report it as measured value against target;
 - go through the checklist item by item and demand evidence for each: run the check, open the file, read the code. An item without evidence is "not met", never "probably met";
 - check that every source under References can be found: the link opens, the talk or document exists, the class name is in the code;
 - list separately the items only a person can judge (feel, look, fun), each with how to try it;
+- for work above the trivially-small line ([`large-work.md`](large-work.md) §When to use), and only where the material exists:
+  - prove the new tests catch bugs: they fail on the code before the change, and a test fails for each of the most important places broken on purpose ([`large-work.md`](large-work.md) §Prove the new tests catch bugs); what it could not run, and why, goes in the report;
+  - check that every detail the code settled that the spec does not settle, or settles differently, is on the write-back list, that every entry was merged into the spec or says whom it waits for ([`spec-sync.md`](spec-sync.md) §Before closeout), and that the merge-back left no missing edge state, no contradiction inside the spec and no decision made for someone else ([`spec-sync.md`](spec-sync.md) §Checking a merge-back);
+  - with a question log, check it for stale "pending" items, quotes that are not the user's exact words, and recommendations that teach an exploit or add a restriction the user did not ask for ([`asking-the-user.md`](asking-the-user.md) §Before closeout);
 - fix nothing, and write its report to `Docs/qq/<branch-name>/<feature-name>_acceptance.md`.
 
-Do not edit its verdicts. Then follow the project's own handoff (its `CLAUDE.md` or `AGENTS.md`), quoting the measured number and every item not met.
+Do not edit its verdicts. What it reports from these added checks gets fixed before the handoff, as listed in [`large-work.md`](large-work.md) §Closeout. Then follow the project's own handoff (its `CLAUDE.md` or `AGENTS.md`), quoting the measured number and every item not met.
 
 ## --auto
 

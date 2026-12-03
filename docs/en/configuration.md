@@ -89,8 +89,8 @@ Policy `feature`/`hardening` auto-adds `workflow-review` + `hooks-review-gate`; 
 | Design | Full design doc, then the post-design-review loop | A short look-up of public practice (talks, engineering blogs, official docs; reference games only for similar features) written into a References section, then a numbered acceptance checklist (an outcome with a number; what you get, where to see it, what is not done, when it is done). The user approves it: the only hard stop, `--auto` starts after it |
 | Plan | Full implementation plan | A slice list; each slice names the checklist items it covers, the check written first, and the files |
 | Plan review | Loop, up to 5 rounds | One round, only for hard-to-undo plans (save or persisted formats, threading, cross-module public interfaces) |
-| Execute | Per-phase review subagents | Each slice: failing check first, then green; the checklist is re-read at every checkpoint |
-| Code review | Loop, up to 5 rounds; every finding verified by a subagent (one subagent may check a whole round's findings) | One round, verified by the main agent; then an agent that did not do the work checks the checklist item by item |
+| Execute | Per-phase review subagents | Each slice: failing check first, then green; the checklist is re-read at every checkpoint. Work above execute's trivially-small line (more than 3 steps or 3 files, or any compilation) also reads the spec before each slice and merges its write-back list into the spec before the review |
+| Code review | Loop, up to 5 rounds; every finding verified by a subagent (one subagent may check a whole round's findings) | One round, verified by the main agent; then an agent that did not do the work checks the checklist item by item (above the trivially-small line also: the new tests catch bugs, the write-back list was merged, the question log) |
 | Review gate | On | Off, unless `hooks.enable` names `review_gate` |
 
 The rules live in [`shared/prototype-loop.md`](../../shared/prototype-loop.md); each affected skill says at the top which section it follows. Not to be confused with `work_mode: prototype`, which skips design and plan altogether.

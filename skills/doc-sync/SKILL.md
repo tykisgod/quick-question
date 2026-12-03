@@ -63,6 +63,7 @@ Keep the approved subset; `git checkout --` the rest. Re-stamp touched memory: `
 
 ## Notes
 
+- doc-sync sweeps afterwards. Keeping a spec in step during the build (write-back list, merge-back with source marks, telling those who follow it) is [`shared/spec-sync.md`](../../shared/spec-sync.md) §Checklist.
 - **Default scope** = `Docs/design/`, the current branch's `Docs/qq/<branch>/`, the memory dir, `.claude/seams.yml`, `.claude/rules/`.
 - **Notion-exported docs are in scope** if the project keeps them under `Docs/`: reconcile them, don't freeze them.
 - If `${CLAUDE_PLUGIN_ROOT}/bin/qq-run-record.py` is available, persist a `doc-sync` run record after the sweep so controller state can advance.

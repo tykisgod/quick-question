@@ -206,6 +206,8 @@ Execute phases in the order the plan specifies (which may not be numeric — e.g
 
 For truly large module-crossing refactors (10+ files, 3+ independent modules), consider dispatching subagents with `isolation: "worktree"` to avoid file conflicts.
 
+When implementation subagents each commit their own block of large work, each block gets its own branch and worktree, created one at a time before dispatch; only the main agent merges and wires the blocks; every agent keeps progress notes so a re-dispatched one continues instead of starting over; prompts carry the lines every subagent gets. See [`shared/large-work.md`](../../shared/large-work.md) §Several agents writing at once, §Progress notes and §Subagent prompts.
+
 **Review prompt:**
 > "Review the changes made in [PHASE_NAME] for behavior correctness. Compilation already passed — focus on logic errors that the compiler cannot catch:
 > 1. Are event triggers conditional on the right state? (e.g. only on kill, not every hit)

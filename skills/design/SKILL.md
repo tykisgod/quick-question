@@ -78,7 +78,7 @@ Numbered list (not `- [ ]` checkboxes): player-visible outcomes the finished fea
 1. **Assess input:** one-liner → ask questions; rough draft → fill gaps only, keeping the user's framing ("RimWorld style queue" stays); complete design → save
 2. **Explore codebase + docs:** read existing systems, design docs, CSV configs. If you can answer your own question from the code, don't ask the user
 3. **Research reference games:** invoke `/qq:design-research` using the Skill tool to find 2-3 games that solve similar design problems well. Skip only when the user says no references are needed.
-4. **Ask questions (max 5):** prefer multiple choice, one per message, most impactful gaps first
+4. **Ask questions (max 5):** prefer multiple choice, one per message, most impactful gaps first. Check what was already said, write each question, and record the answer: [`shared/asking-the-user.md`](../../shared/asking-the-user.md) §Check what was already said, §Writing the question and §Recording the answer.
 5. **Write:** present each section for confirmation (unless `--auto`). Keep total doc to 1-3 pages; more means implementation detail that belongs in `/qq:plan`
 6. **Save** to `Docs/qq/<branch-name>/<feature-name>_design.md` (branch name from `git branch --show-current | tr '/' '_'`)
 7. **Post-design review (mandatory):** invoke `/qq:post-design-review` using the Skill tool, passing the saved document path (without `--auto`; step 9 does the handoff). If the verdict is HAS GAPS or NEEDS REWORK, revise the document before proceeding. Loop until SOLID or the user explicitly accepts the gaps.

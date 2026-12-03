@@ -18,7 +18,7 @@ Not the user's words: "the author's call", a decision-journal entry without thei
 
 ## When there are no user's words
 
-1. If the user is in the conversation, ask about the item by name and quote the answer inline. An OK to a whole section is not an answer about the item.
+1. If the user is in the conversation, ask about the item by name and quote the answer inline. An OK to a whole section is not an answer about the item. How to word the question and record the reply: [`asking-the-user.md`](asking-the-user.md) §Writing the question and §Recording the answer.
 2. Otherwise (`--auto`, the user is away, or the question is left open), put it on the **Needs the user's decision** list and keep going. Never wait for the answer.
 3. Until it is answered, build the normal rule: no protection, no added restriction, and a cut item stays in scope.
 4. A bug whose only fix you can see is a protection or an added restriction goes on the list too, with the bug and the proposed fix.

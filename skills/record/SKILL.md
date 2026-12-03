@@ -36,7 +36,7 @@ Write the list before touching the engine. One row per visible thing the user as
 | Speed | Real time. Slow motion is only ever an extra next to the real-time clip, for events too fast to see (blasts, splashes, hits) or when the user asks; never the only version |
 | Readback | The state that proves it worked (counts, HP, water depth, timings), read from the game at the start and end of the clip |
 
-Before/after comparisons: lock camera, start state and time, random seed, and noisy post effects (TAA, motion blur, auto exposure); change one thing. Variants the user must choose between have to differ visibly from the default camera, and every clip says which side is which.
+Before/after comparisons: lock camera, start state and time, random seed, and noisy post effects (TAA, motion blur, auto exposure); change one thing. Variants the user must choose between have to differ visibly from the default camera, and every clip says which side is which. A page where the user picks between variants follows [reference/choice-pages.md](reference/choice-pages.md) §Checklist.
 
 ## 2. Pick the capture path
 

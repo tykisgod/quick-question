@@ -27,6 +27,8 @@ Arguments: $ARGUMENTS
 
 Read AGENTS.md if it exists (architecture layers, module boundaries), the relevant code under `Assets/Scripts/`, and the `.asmdef` structure. Follow the project's existing patterns (event bus, service locator, dependency injection, …); introduce a new one only when the design requires it.
 
+Work bigger than `/qq:execute`'s trivially-small line (its §1 Worktree Guard): split the exploration by block, one agent each (or do it yourself for a single block, and say what you read): [`shared/large-work.md`](../../shared/large-work.md) §Research in blocks.
+
 ## 2.5. Cross-cutting Seams
 
 Only when `.claude/seams.yml` exists. It lists the project's fan-out points: adding one thing (an enum value, interface implementation, event, registration, config row) needs matching edits elsewhere, and a missed one compiles clean but breaks or silently does nothing at runtime.

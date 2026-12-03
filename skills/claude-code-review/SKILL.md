@@ -28,6 +28,8 @@ Override order:
 
 Pass the file list to the review script as `--files`.
 
+A "Focus on" and "Critical only when" written for this change go in through `--prompt`; other agents still changing the working tree: review the committed snapshot instead, under the original checkout's workflow and review gate. How: [`shared/large-work.md`](../../shared/large-work.md) §Review prompt additions and §Reviewing a committed snapshot.
+
 ## Spec Check
 
 When the changes finish a feature or a milestone, also pass its design doc and plan with `--spec` (next to the scope from above). The review then also lists what the specs ask for that the code does not do, what it does differently, and protections or restrictions nobody asked for. Skip it for small fixes. **Rounds 2+** use the same scope (recomputed the same way, plus every file this review's fixes created or changed) and the same flags, without `--spec`: the `[Spec]` items were listed and verified in round 1.
@@ -52,7 +54,7 @@ ${CLAUDE_PLUGIN_ROOT}/bin/claude-review.sh $ARGUMENTS
 ```
 The script calls `claude -p` and writes results to stdout and `Docs/qq/<branch-name>/claude-code-review_<timestamp>.md`. It always adds a test-quality section (and a spec-conformance section with `--spec`), even with a custom `--prompt`; don't repeat them in your round-2 prompt. A review takes 2-5 minutes and you are notified when it finishes.
 
-**From round 2 onward:** If the previous round had findings deemed over-engineered, append `--prompt` to the round-2 arguments (see Spec Check):
+**From round 2 onward:** If round 1 ran with a custom `--prompt`, round 2's keeps it and replays round 1's Criticals: [`shared/large-work.md`](../../shared/large-work.md) §Round 2. If the previous round had findings deemed over-engineered, append `--prompt` to the round-2 arguments (see Spec Check):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/bin/claude-review.sh <round-2 arguments> --prompt "Review these code changes using the same criteria as round 1 (bugs, architecture, performance, security, style). Additional context: the following suggestions from the previous round were deemed over-engineered and replaced with simpler solutions: <list items and rationale>. Do not re-suggest more complex approaches unless the simpler version introduces a real defect. Classify by severity: [Critical] [Moderate] [Suggestion]."
 ```

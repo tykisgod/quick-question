@@ -8320,6 +8320,417 @@ else
 fi
 rm -rf "$WF_ROOT"
 
+# ── shared guides: asking the user, choice pages, large work, spec sync ──
+# 四份共用说明照 shared/prototype-loop.md 的守法：各技能在用到的那一步一行指过去，被指的说明和小节要在。
+# 指路要真链到那份说明（按相对路径解析）、小节名整名对上；原型 loop 只在已有的步骤上多查几样，计划只在难撤回时审、
+# 审查一轮的条件都还在。检查本身再用几份故意改坏的拷贝试一遍：坏链接、差一个字的小节名、删掉的小节、改成每次都审，都得红。
+echo -e "${CYAN}[guides] shared guides and the steps that point to them${NC}"
+SG_TMP="$(mktemp -d "${TMPDIR:-/tmp}/qq-guides.XXXXXX")"
+cat > "$SG_TMP/check.py" <<'PY'
+import os, re, sys
+root = sys.argv[1]
+FENCE_OPEN = re.compile(r"^(`{3,}|~{3,})")
+FENCE_CLOSE = re.compile(r"^(`{3,}|~{3,})[ \t]*$")
+LIST_ITEM = re.compile(r"^([-*+]|\d{1,9}[.)])(?=[ \t]|$)")
+ATX = re.compile(r"^(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+def atx(content):
+    m = ATX.match(content)
+    if not m:
+        return None
+    return len(m.group(1)), re.sub(r"(?:^|[ \t]+)#+$", "", m.group(2) or "").strip()
+def blocks(text):
+    """读者看得到的块，照 CommonMark 块解析的顺序（只管正常会用到的写法）：返回 ("h", 级别, 标题) 和 ("p", 正文一行)。
+    跳过：围栏代码块（``` 或 ~~~，开头闭合都相对所在那层列表、最多缩进 3 格，闭合要同字符、不短于开头、后面只有空白，
+    所在那层列表结束时围栏跟着结束）、缩进代码块（比所在那层多缩进 4 格，不能打断段落；列表标记后超过 4 格也算）、
+    HTML 注释（单起一块的整块跳过；段落里的只去掉注释那一段，段落照常接着）。
+    列表按层记内容起始列；段落续文（含懒续行）留在原来那层，围栏、标题、列表项、注释这些新块开头不算续文。"""
+    out, cols, empty = [], [], []                       # empty[i]：第 i 层列表项还没有内容（空项遇到空行就结束）
+    fence, code_col, html, inline, in_para = None, None, False, False, False
+    para = 0                                            # 段落编号：同一段的几行最后并成一段
+    def strip_inline(s):
+        nonlocal inline
+        kept = ""
+        while s:
+            a = s.find("<!--")
+            if a < 0:
+                return kept + s
+            b = s.find("-->", a + 4)
+            if b < 0:
+                inline = True
+                return kept + s[:a]
+            kept, s = kept + s[:a], s[b + 3:]
+        return kept
+    for raw in text.splitlines():
+        line = raw.expandtabs(4)
+        if html:                                        # 单起一块的注释：到有 --> 的那行为止整块跳过
+            html = "-->" not in line
+            continue
+        if inline:                                      # 段落里没闭合的注释：闭合后的剩余部分还是这段的正文
+            if not line.strip():                        # 空行结束段落，没闭合的「<!--」只是段落里的字
+                inline = in_para = False
+                continue
+            e = line.find("-->")
+            if e < 0:
+                continue
+            inline = False
+            rest = strip_inline(line[e + 3:]).strip()
+            if rest:
+                out.append(("p", rest, para))
+            continue
+        blank = not line.strip()
+        ind = len(line) - len(line.lstrip(" "))
+        if fence:
+            if not blank and ind < fence[2]:
+                fence = None
+            else:
+                rel = line[fence[2]:]
+                m = FENCE_CLOSE.match(rel.lstrip(" "))
+                if len(rel) - len(rel.lstrip(" ")) <= 3 and m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1]:
+                    fence = None
+                continue
+        if code_col is not None:
+            if blank or ind >= code_col:
+                continue
+            code_col = None
+        if blank:
+            in_para = False
+            if empty and empty[-1]:
+                cols.pop()
+                empty.pop()
+            continue
+        k = 0
+        while k < len(cols) and ind >= cols[k]:
+            k += 1
+        base = cols[k - 1] if k else 0
+        rel_ind = ind - base
+        content = line.lstrip(" ")
+        starts = rel_ind <= 3 and bool(FENCE_OPEN.match(content) or atx(content) or content.startswith("<!--") or LIST_ITEM.match(content))
+        if in_para and not starts:                      # 段落续文（含懒续行）
+            text_ = strip_inline(content).strip()
+            if text_:
+                out.append(("p", text_, para))
+            continue
+        del cols[k:]
+        del empty[k:]
+        if empty:
+            empty[-1] = False
+        in_para = False
+        if rel_ind >= 4:
+            code_col = base + 4
+            continue
+        while content is not None:                      # 列表项，一行里可能套几层
+            m = LIST_ITEM.match(content)
+            if not m:
+                break
+            after = content[len(m.group(1)):]
+            sp = len(after) - len(after.lstrip(" "))
+            if not after.strip():
+                width, content = len(m.group(1)) + 1, ""
+            elif sp >= 5:                               # 标记后一格属于列表，其余（≥4 格）开缩进代码
+                width, content = len(m.group(1)) + 1, None
+            else:
+                width, content = len(m.group(1)) + sp, after[sp:]
+            cols.append(ind + width)
+            empty.append(content == "")
+            ind += width
+        if content is None:
+            code_col = cols[-1] + 4
+            continue
+        if not content.strip():
+            continue
+        m = FENCE_OPEN.match(content)
+        if m:
+            fence = (m.group(1)[0], len(m.group(1)), cols[-1] if cols else 0)
+            continue
+        h = atx(content)
+        if h:
+            out.append(("h", h[0], re.sub(r"<!--.*?-->", "", h[1]).strip()))
+            continue
+        if content.startswith("<!--"):
+            html = "-->" not in content[4:]
+            continue
+        text_ = strip_inline(content).strip()
+        para += 1
+        out.append(("p", text_, para))
+        in_para = True
+    merged = []                                         # 同一段并成一行，空白归一（段落里的软换行不算断开）
+    for b in out:
+        if b[0] == "p" and merged and merged[-1][0] == "p" and merged[-1][2] == b[2]:
+            merged[-1] = ("p", merged[-1][1] + " " + b[1], b[2])
+        else:
+            merged.append(b)
+    return [("p", re.sub(r"\s+", " ", b[1]).strip()) if b[0] == "p" else b for b in merged]
+SELFTEST = [   # (正文, 要找的字, 读者看不看得到)
+    ("a\n\n```\nLINK\n```\nafter", "LINK", False), ("~~~\nLINK\n~~~\n", "LINK", False),
+    ("para\n\n    LINK\n\nafter", "LINK", False), ("1. x\n   ```\n   LINK\n   ```\n   after", "after", True),
+    ("1. x\n   ```\n   LINK\n   ```\n", "LINK", False), ("1. x\n   ```\n   code\n    ```\n## H\n", "H", True),
+    ("1. Research:\n\n    ```\n    LINK\n    ```\n", "LINK", False), ("- Research:\n    - By block:\n\n      LINK\n", "LINK", True),
+    ("- a\n  - b\n    LINK\n", "LINK", True), ("10. x\n    ```\n    code\n    ```\n    LINK\n", "LINK", True),
+    ("<!--\nLINK\n-->\nafter", "LINK", False), ("a <!-- x --> LINK", "LINK", True),
+    ("```\n```~~~\n## H\n```~~~\n```\n", "H", False), ("```\ncode\n```\n## H\n", "H", True),
+    ("- x\n  ```\n  code\n## H\n", "H", True), ("para\n    LINK\n", "LINK", True), ("- item text\ncontinued LINK\n", "LINK", True),
+    ("- Research:\n```\nLINK\n```\n", "LINK", False), ("- Research:\n~~~\nLINK\n~~~\n", "LINK", False),
+    ("<!--\n\n    note\n    -->\n\nLINK\n", "LINK", True), ("### Research\n    LINK\n", "LINK", False),
+    ("```\nx\n```\n    LINK\n", "LINK", False), ("<!--\n## Round 2\n-->\n", "Round 2", False),
+    ("2. Make:\n   ```bash\n   cmd\n   ```\n   The LINK opens\n3. Run", "LINK", True), ("-\n  LINK\n", "LINK", True),
+    ("Research:\n<!-- note -->\n    LINK\n", "LINK", False), ("Research: <!--\n-->\n    LINK\n", "LINK", True),
+    ("-     LINK\n", "LINK", False), ("1.     LINK\n", "LINK", False), ("- -     LINK\n", "LINK", False),
+    ("Research:\n    ### Notes\n    LINK\n", "LINK", True), ("#Research\n    LINK\n", "LINK", True),
+    ("## Round 2 ##\n", "Round 2", True), ("##  Round 2  \n", "Round 2", True),
+    ("Research: <!--\n\n    -->\n    LINK\n", "LINK", False), ("-\n\n    LINK\n", "LINK", False), ("1.\n\n    LINK\n", "LINK", False),
+    ("## Round 2<!-- note -->\n", "Round 2", True), ("- a\n\n  LINK\n", "LINK", True),
+    ("see [x](y)\n§Round 2.\n", "[x](y) §Round 2.", True), ("see [x](y)  §Round 2.\n", "[x](y) §Round 2.", True),
+]
+def selftest():
+    bad = []
+    for text, needle, want in SELFTEST:
+        got = any(needle == b[2] if b[0] == "h" and needle != "LINK" else needle in (b[1] if b[0] == "p" else b[2]) for b in blocks(text))
+        if got != want:
+            bad.append(f"{text!r}: {needle} {'missing' if want else 'seen'}")
+    return bad
+
+SECTIONS = {
+    "shared/asking-the-user.md": ["Checklist", "Check what was already said", "Whether to ask", "Writing the question", "Numbers",
+        "The recommendation", "Before sending", "One question at a time", "Recording the answer", "When new words reopen a question",
+        "Before closeout", "The question log"],
+    "skills/record/reference/choice-pages.md": ["Checklist", "One question per page", "Everything else equal", "Material",
+        "Page layout", "Self-check", "Re-issuing a page"],
+    "shared/large-work.md": ["When to use", "Checklist", "Research in blocks", "Several agents writing at once", "Progress notes",
+        "Subagent prompts", "Prove the new tests catch bugs", "Reviewing a committed snapshot", "Review prompt additions", "Round 2",
+        "Splitting one review round", "Closeout"],
+    "shared/spec-sync.md": ["Checklist", "One copy of each fact", "Which side wins", "Before each step", "Write-back list",
+        "Merging back into the spec", "Checking a merge-back", "Telling those who follow the spec", "Before closeout"],
+}
+# <文件>, <被指的说明（相对仓根）>, <紧跟在链接后面要有的 §小节>
+POINTERS = [
+    ("skills/design/SKILL.md", "shared/asking-the-user.md", ["Check what was already said", "Writing the question", "Recording the answer"]),
+    ("shared/user-decisions.md", "shared/asking-the-user.md", ["Writing the question", "Recording the answer"]),
+    ("skills/plan/SKILL.md", "shared/large-work.md", ["Research in blocks"]),
+    ("skills/execute/SKILL.md", "shared/large-work.md", ["Several agents writing at once", "Progress notes", "Subagent prompts"]),
+    ("skills/codex-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Round 2"]),
+    ("skills/claude-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Round 2"]),
+    ("skills/record/SKILL.md", "skills/record/reference/choice-pages.md", ["Checklist"]),
+    ("skills/doc-drift/SKILL.md", "shared/spec-sync.md", ["Which side wins"]),
+    ("skills/doc-sync/SKILL.md", "shared/spec-sync.md", ["Checklist"]),
+    ("shared/prototype-loop.md", "shared/spec-sync.md", ["Before each step", "Write-back list", "Which side wins", "Merging back into the spec",
+        "Checking a merge-back", "Before closeout"]),
+    ("shared/prototype-loop.md", "shared/large-work.md", ["When to use", "Prove the new tests catch bugs"]),
+    ("shared/prototype-loop.md", "shared/asking-the-user.md", ["Before closeout"]),
+    ("shared/spec-sync.md", "shared/large-work.md", ["Checklist"]),
+    ("shared/spec-sync.md", "shared/asking-the-user.md", ["Recording the answer"]),
+    ("shared/asking-the-user.md", "shared/spec-sync.md", ["One copy of each fact"]),
+    ("shared/large-work.md", "shared/spec-sync.md", ["Write-back list", "Before each step"]),
+    ("skills/record/reference/choice-pages.md", "shared/asking-the-user.md", ["Writing the question"]),
+]
+if sys.argv[2:] == ["--selftest"]:
+    bad = selftest()
+    print("\n".join(bad))
+    sys.exit(1 if bad else 0)
+problems = []
+def read(rel):
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        problems.append(f"{rel} is missing")
+        return None
+def section(text, title):   # 「## 标题」那一节的正文，到下一个一级或二级标题为止
+    out, on = [], False
+    for b in blocks(text):
+        if b[0] == "h" and b[1] <= 2:
+            on = b[1] == 2 and b[2] == title
+        elif on and b[0] == "p":
+            out.append(b[1])
+    return "\n".join(out)
+headings = {}
+for doc, secs in SECTIONS.items():
+    text = read(doc)
+    if text is None:
+        continue
+    have = {b[2] for b in blocks(text) if b[0] == "h" and b[1] == 2}
+    headings[os.path.normpath(doc)] = have
+    for s in secs:
+        if s not in have:
+            problems.append(f"{doc} lacks '## {s}'")
+LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
+def refs_after_links(src, text):
+    """正文里每个指向四份说明的链接，后面紧跟的「 §小节, §小节 and §小节」：{说明: [小节…]}；小节名要整名是那份说明的标题，
+    名字后面只能是标点、行尾或「 and §」。"""
+    found = {}
+    for b in blocks(text):
+        line = re.sub(r"\s+", " ", b[1] if b[0] == "p" else b[2])
+        for m in LINK.finditer(line):
+            doc = os.path.normpath(os.path.join(os.path.dirname(src), m.group(1)))
+            if doc not in headings:
+                continue
+            found.setdefault(doc, [])
+            pos = m.end()
+            if not line.startswith(" §", pos):
+                continue
+            pos += 1
+            while True:
+                rest = line[pos + 1:]
+                name = next((h for h in sorted(headings[doc], key=len, reverse=True)
+                             if rest.startswith(h) and (rest[len(h):] == "" or rest[len(h)] in ",).;:" or rest[len(h):].startswith(" and §"))), None)
+                if name is None:
+                    problems.append(f"{src}: a section reference after the link to {doc} is not one of its headings: §{rest[:40]}")
+                    break
+                found[doc].append(name)
+                after = rest[len(name):]
+                if after.startswith(", and §"):
+                    pos += 1 + len(name) + 6
+                elif after.startswith(", §"):
+                    pos += 1 + len(name) + 2
+                elif after.startswith(" and §"):
+                    pos += 1 + len(name) + 5
+                else:
+                    break
+    return found
+for src, doc, secs in POINTERS:
+    text = read(src)
+    if text is None:
+        continue
+    found = refs_after_links(src, text)
+    doc = os.path.normpath(doc)
+    if doc not in found:
+        problems.append(f"{src} has no link that resolves to {doc}")
+        continue
+    for s in secs:
+        if s not in headings.get(doc, set()):
+            problems.append(f"{src} points to {doc} §{s}, which {doc} does not have")
+        elif s not in found[doc]:
+            problems.append(f"{src} does not point to {doc} §{s} right after a link to it")
+loop = read("shared/prototype-loop.md") or ""
+large = read("shared/large-work.md") or ""
+must = [
+    (section(loop, "Plan"), "only when it touches save data or another persisted format, threading, or a public interface other modules call",
+     "prototype-loop §Plan no longer limits plan review to hard-to-undo plans"),
+    (section(loop, "Plan"), "Otherwise hand off straight to `/qq:execute`", "prototype-loop §Plan no longer sends other plans straight to execute"),
+    (section(loop, "Plan"), "without a second round", "prototype-loop plan review is no longer one round"),
+    (section(loop, "Code review"), "No second round.", "prototype-loop code review is no longer one round"),
+    (section(loop, "Execute"), "§Before each step", "prototype-loop §Execute does not read the spec before each slice"),
+    (section(loop, "Execute"), "§Merging back into the spec", "prototype-loop §Execute does not merge back before the code review"),
+    (section(loop, "Closeout"), "§Prove the new tests catch bugs", "prototype-loop §Closeout does not check that the new tests catch bugs"),
+    (section(loop, "Closeout"), "for work above the trivially-small line", "prototype-loop §Closeout runs the new checks on work below the small line"),
+    (section(loop, "Closeout"), "fix nothing", "prototype-loop §Closeout checker fixes things now"),
+    (section(large, "When to use"), "Worktree Guard", "large-work.md does not start above execute's trivially-small line"),
+    (section(large, "Checklist"), "only for hard-to-undo plans", "large-work.md checklist reviews every plan under prototype-loop"),
+    (section(large, "Checklist"), "`heavy-review` has no closeout check", "large-work.md checklist adds a closeout check to heavy-review"),
+    (section(large, "Prove the new tests catch bugs"), "`heavy-review` does not require them", "large-work.md requires the new-test checks under heavy-review"),
+    (section(read("shared/spec-sync.md") or "", "Checking a merge-back"), "`heavy-review` does not require it", "spec-sync.md adds a merge-back check to heavy-review"),
+    (section(read("shared/asking-the-user.md") or "", "Before closeout"), "`heavy-review` does not require it", "asking-the-user.md adds a question-log check to heavy-review"),
+    (read("shared/spec-sync.md") or "", "(prototype-loop: the code review and the closeout checker; heavy-review does not require it)", "spec-sync.md checklist adds a merge-back check to heavy-review"),
+    (section(read("shared/spec-sync.md") or "", "Write-back list"), "Under `prototype-loop`, the closeout checker", "spec-sync.md gives a write-back check to heavy-review"),
+    (section(loop, "Execute"), "for work above the trivially-small line", "prototype-loop §Execute reads the spec on work below the small line"),
+    (read("shared/spec-sync.md") or "", "(under prototype-loop the closeout checker confirms nothing is missing from it)", "spec-sync.md checklist gives a write-back check to heavy-review"),
+    (large, "6 Each step: the code and its checks (check first under prototype-loop)", "large-work.md checklist puts check-first on every workflow"),
+    (section(large, "Checklist"), "Under `prototype-loop`: the failing check first", "large-work.md step 6 puts check-first on every workflow"),
+    (large, "<prototype-loop, or the plan names this step's check first:>", "large-work.md implementation template puts check-first on every workflow"),
+]
+for text, needle, why in must:
+    if needle not in text:
+        problems.append(why)
+for p in problems:
+    print(p)
+sys.exit(1 if problems else 0)
+PY
+if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" --selftest 2>&1)"; then
+  pass "guides: the check reads Markdown the way readers see it (fences, indented code, comments, nested lists, ATX headings)"
+else
+  while IFS= read -r line; do fail "guides: Markdown reading: $line"; done <<< "$SG_OUT"
+fi
+if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" 2>&1)"; then
+  pass "guides: asking-the-user, choice-pages, large-work and spec-sync have their sections; design, plan, execute, both code reviews, record, doc-drift, doc-sync, prototype-loop, user-decisions and spec-sync link them at the step that uses them"
+  pass "guides: prototype-loop still reviews plans only when hard to undo and code once; slices read the spec and merge back before review; closeout checks new tests, write-back and question log above the small line; heavy-review gets none of these checks"
+else
+  while IFS= read -r line; do fail "guides: $line"; done <<< "$SG_OUT"
+fi
+# 改坏的拷贝：sg_mutant <说明> <文件> <原文> <换成>，检查必须报红
+SG_MUT_OK=1
+sg_mutant() {
+  $QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$SG_TMP/m"
+  if ! { mkdir -p "$SG_TMP/m" && cp -R "$SCRIPT_DIR/shared" "$SCRIPT_DIR/skills" "$SG_TMP/m/"; }; then
+    fail "guides: could not copy shared/ and skills/ for mutation '$1'"; SG_MUT_OK=0; return
+  fi
+  local name="$1" file="$2"; shift 2
+  if ! $QQ_PY - "$SG_TMP/m/$file" "$@" <<'PY'
+import sys
+p, pairs = sys.argv[1], sys.argv[2:]
+try:
+    t = open(p, encoding="utf-8").read()
+except OSError:
+    sys.exit(1)
+for old, new in zip(pairs[::2], pairs[1::2]):
+    if old not in t:
+        sys.exit(1)
+    t = t.replace(old, new, 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+  then
+    fail "guides: mutation '$name' found nothing to change in $file"; SG_MUT_OK=0; return
+  fi
+  if $QQ_PY "$SG_TMP/check.py" "$SG_TMP/m" >/dev/null 2>&1; then
+    fail "guides: the check stays green with $name"; SG_MUT_OK=0
+  fi
+}
+sg_mutant "a link to a missing file" skills/plan/SKILL.md "](../../shared/large-work.md)" "](../../missing/large-work.md)"
+sg_mutant "a near-miss section name" skills/codex-code-review/SKILL.md "§Round 2" "§Round 20"
+sg_mutant "a section name with extra words" skills/codex-code-review/SKILL.md "§Round 2." "§Round 2 extra."
+sg_mutant "a heading only inside a code block" shared/large-work.md $'\n## Round 2\n' $'\n```\n## Round 2\n```\n'
+sg_mutant "a heading only inside a ~~~ block" shared/large-work.md $'\n## Round 2\n' $'\n~~~\n## Round 2\n~~~\n'
+sg_mutant "a heading only inside a fence indented two spaces" shared/large-work.md $'\n## Round 2\n' $'\n  ```\n## Round 2\n  ```\n'
+sg_mutant "a heading only inside an HTML comment" shared/large-work.md $'\n## Round 2\n' $'\n<!--\n## Round 2\n-->\n'
+sg_mutant "a pointer only inside an HTML comment" skills/plan/SKILL.md "Work bigger than" "<!-- Work bigger than" "§Research in blocks." "§Research in blocks. -->"
+sg_mutant "a pointer only inside an indented code block (after a blank line)" skills/plan/SKILL.md $'\nWork bigger than' $'\n    Work bigger than'
+sg_mutant "a heading behind a fence line that does not close it" shared/large-work.md $'\n## Round 2\n' $'\n```\n```~~~\n## Round 2\n```~~~\n```\n'
+sg_mutant "a deleted section" shared/large-work.md $'\n## Round 2\n' $'\n'
+sg_mutant "every plan reviewed under prototype-loop" shared/prototype-loop.md "only when it touches save data" "every time; it touches save data"
+sg_mutant "the large-work checklist reviewing every plan" shared/large-work.md "only for hard-to-undo plans" "for every plan"
+sg_mutant "a pointer moved off the linking line" skills/doc-drift/SKILL.md "§Which side wins" "(see Which side wins)"
+sg_mutant "a pointer only inside a fenced block in a list item" skills/plan/SKILL.md $'\nWork bigger than' $'\n1. Research:\n\n    ```\n    Work bigger than' "§Research in blocks."$'\n' "§Research in blocks."$'\n    ```\n'
+sg_mutant "a pointer in a fence right after a list item" skills/plan/SKILL.md $'\nWork bigger than' $'\n- Research:\n```\nWork bigger than' "§Research in blocks."$'\n' "§Research in blocks."$'\n```\n'
+sg_mutant "a pointer in indented code right after a heading" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Research\n    Work bigger than'
+sg_mutant "the new closeout checks on work of any size" shared/prototype-loop.md "for work above the trivially-small line ([\`large-work.md\`](large-work.md) §When to use), and only where" "always, and only where"
+sg_mutant "a closeout check added to heavy-review" shared/large-work.md "\`heavy-review\` has no closeout check" "\`heavy-review\` runs this closeout check too"
+sg_mutant "a merge-back check added to heavy-review" shared/spec-sync.md "This adds no review round, and \`heavy-review\` does not require it." "This adds no review round."
+sg_mutant "the merge-back checklist item without its workflow" shared/spec-sync.md "; heavy-review does not require it)" ")"
+sg_mutant "a broken reference between the guides" skills/record/reference/choice-pages.md "§Writing the question" "§Writing questions"
+# 正常但少见的排版：检查必须照样绿（列表里围栏的闭合多缩进一格、注释的闭合单独一行、指路放进嵌套列表）
+sg_same() {
+  local name="$1" file="$2"; shift 2
+  $QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$SG_TMP/m"
+  if ! { mkdir -p "$SG_TMP/m" && cp -R "$SCRIPT_DIR/shared" "$SCRIPT_DIR/skills" "$SG_TMP/m/"; }; then
+    fail "guides: could not copy shared/ and skills/ for '$name'"; SG_MUT_OK=0; return
+  fi
+  if ! $QQ_PY - "$SG_TMP/m/$file" "$@" <<'PY2'
+import sys
+p, pairs = sys.argv[1], sys.argv[2:]
+t = open(p, encoding="utf-8").read()
+for old, new in zip(pairs[::2], pairs[1::2]):
+    if old not in t:
+        sys.exit(1)
+    t = t.replace(old, new, 1)
+open(p, "w", encoding="utf-8").write(t)
+PY2
+  then
+    fail "guides: layout '$name' found nothing to change in $file"; SG_MUT_OK=0; return
+  fi
+  if ! $QQ_PY "$SG_TMP/check.py" "$SG_TMP/m" >/dev/null 2>&1; then
+    fail "guides: the check turns red on a valid layout: $name"; SG_MUT_OK=0
+  fi
+}
+sg_same "a comment whose indented closer has its own line" skills/plan/SKILL.md $'\nWork bigger than' $'\n<!--\n\n    note\n    -->\n\nWork bigger than'
+sg_same "a list fence closed one space deeper" shared/large-work.md $'   ```\n   The review script opens' $'    ```\n   The review script opens'
+sg_same "a pointer written as a heading" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Work bigger than'
+sg_same "a heading with a comment after its name" shared/large-work.md $'\n## Round 2\n' $'\n## Round 2<!-- note -->\n'
+sg_same "a pointer broken over two lines" skills/plan/SKILL.md "(../../shared/large-work.md) §Research in blocks." "(../../shared/large-work.md)"$'\n'"§Research in blocks."
+sg_same "two spaces between a link and its section" skills/plan/SKILL.md "(../../shared/large-work.md) §Research in blocks." "(../../shared/large-work.md)  §Research in blocks."
+sg_same "an Oxford comma in a section list" skills/execute/SKILL.md "§Progress notes and §Subagent prompts" "§Progress notes, and §Subagent prompts"
+sg_same "a pointer written as a heading, two spaces after the link" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Work bigger than' "(../../shared/large-work.md) §Research" "(../../shared/large-work.md)  §Research"
+sg_same "a pointer in a nested list paragraph" skills/plan/SKILL.md $'\nWork bigger than' $'\n- Research:\n    - By block:\n\n      Work bigger than'
+(( SG_MUT_OK )) && pass "guides: the check turns red on a missing link target, a near-miss, padded or deleted section, a heading or pointer hidden in a code block or comment, a moved pointer, and plan reviews made unconditional; it stays green on valid list layouts"
+$QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$SG_TMP"
+
 # ── skill refactoring ──
 echo -e "${CYAN}[skills] review skill structure${NC}"
 
