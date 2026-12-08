@@ -265,6 +265,8 @@ work_mode: feature
 - **`CLAUDE.md`** —— 项目级编码规范和编译验证规则。参见 [`templates/CLAUDE.md.example`](../../templates/CLAUDE.md.example)。
 - **`AGENTS.md`** —— 子 agent 工作流的架构规则和审阅标准。参见 [`templates/AGENTS.md.example`](../../templates/AGENTS.md.example)。
 
+Codex 审不了时（没装 CLI，或 Codex 报额度用完）换谁审，由 `review` 段决定，一般在 `~/.config/qq/local.yaml` 里每台机器配一次：比如先经一条本地命令换到 Neon，再换到指定型号和推理强度的 Claude。不配的话，Codex 审查照旧报错。参见 [审查换人](configuration.md#审查换人)。
+
 ## Unity Editor 通道
 
 qq 通过 **Unity 官方 CLI**（`unity command` / `unity job`）连到打开着的 Unity Editor，CLI 背后是 Unity 的 Pipeline 服务（包 `com.unity.pipeline`）。项目里有有效的 `Library/Pipeline/.unity-pipeline-port`、并且找得到 `unity` CLI（在 PATH 上，或者 `QQ_UNITY_CLI` 指定的位置）时：自动编译跑 `unity command recompile`，Unity 失焦或最小化时也能编，不会把窗口拉到前台；`/qq:test` 把 EditMode 作为 detach 作业提交、PlayMode 异步跑，红绿看测试汇总，不看任何 `success` 字段。

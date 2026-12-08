@@ -6,6 +6,7 @@ Settings flow: built-in defaults -> profile inheritance -> `qq.yaml` -> `.qq/loc
 |---|---|---|
 | `qq.yaml` | Yes | Project-wide: default profile, rules, install hosts |
 | `.qq/local.yaml` | No | Per-worktree overrides: work mode, profile, trust level, workflow |
+| `~/.config/qq/local.yaml` | No (per machine) | User config: the `review` section ([Reviewer Fallback](#reviewer-fallback)), read by every project on the machine; `QQ_USER_CONFIG` points elsewhere |
 | `CLAUDE.md` / `AGENTS.md` | Yes | Coding standards, architecture rules |
 | `.qq/state/session-decisions.json` | No (auto) | Cross-skill decision journal — `/qq:go` reads this so later skills stay coherent with earlier ones within the same session |
 
@@ -24,6 +25,7 @@ Settings flow: built-in defaults -> profile inheritance -> `qq.yaml` -> `.qq/loc
 | `enabled_rules` | list | (engine) | Policy rules to enforce (replaces profile defaults) |
 | `task_focus` | any | null | Task-focus hint for `/qq:go` |
 | `engine` | string | (detected) | Game engine id |
+| `review` | mapping | (none) | Who reviews when Codex can't: [Reviewer Fallback](#reviewer-fallback) |
 
 ### install
 
@@ -115,6 +117,29 @@ skills:
 ```
 
 Inline (flow) form works too, e.g. `hooks: {disable: [auto_compile, compile_gate]}`. Indent with spaces, not tabs. If `qq.yaml` or `.qq/local.yaml` cannot be parsed, `qq-config.py`, `qq-project-state.py`, and the other entry points exit non-zero and name the file, line, and key. The Claude Code hooks (`auto_compile`, `compile_gate`, `review_gate`, `skill_review`, `auto_pipeline`) treat an unreadable config as switched off, so a broken config never blocks a session; instead the SessionStart hook reports the error at the start of every session (and skips script sync until it is fixed). The git `pre-push` hook (`git_pre_push`) runs in your terminal, so it prints the error and blocks the push (`git push --no-verify` skips it). After editing config by hand, run `python3 scripts/qq-config.py resolve` to confirm it parses.
+
+## Reviewer Fallback
+
+`/qq:codex-code-review`, `/qq:codex-plan-review` and the MCP review tools with `reviewer: codex` can hand the review to another reviewer when Codex can't do it: the Codex CLI is not installed, or Codex fails with its usage limit (its output says "usage limit" and "try again at"). Any other Codex error still fails the review. Without a `review` section nothing changes.
+
+```yaml
+review:
+  fallback: [neon, claude]   # tried in this order after Codex; [] or none turns it off
+  neon_command: python3 /path/to/review_with_neon.py --prompt-file   # not read from qq.yaml
+  claude_model: opus         # claude -p --model (unset: the CLI's default)
+  claude_effort: xhigh       # claude -p --effort (unset: the CLI's default)
+```
+
+| Key | Environment variable | Meaning |
+|---|---|---|
+| `fallback` | `QQ_REVIEW_FALLBACK` (e.g. `neon,claude`) | Reviewers to try after Codex, in order: `neon`, `claude`. One that is not set up here (no `neon_command`, no `claude` CLI) is skipped. |
+| `neon_command` | `QQ_REVIEW_NEON_COMMAND` | A local command that reviews a prompt file. qq runs it in the project root with the prompt file's path appended as its last argument; it prints the review on stdout and exits 0. Exit 2 means unavailable and 1 means it did not finish; any non-zero exit, or no output, moves on to the next reviewer. |
+| `claude_model` | `QQ_REVIEW_CLAUDE_MODEL` | `--model` for every Claude review: the fallback and `/qq:claude-code-review` / `/qq:claude-plan-review`. |
+| `claude_effort` | `QQ_REVIEW_CLAUDE_EFFORT` | `--effort` for every Claude review. |
+
+Layers, later ones win: `qq.yaml` → the user config (`~/.config/qq/local.yaml`, or the file `QQ_USER_CONFIG` names; one per machine, read by every project and worktree) → `QQ_REVIEW_*` → `.qq/local.yaml`. Since `neon_command` runs a command, it is never read from the committed `qq.yaml`: one written there is ignored with a warning. Problems in a `review` section (an unknown reviewer, an unreadable user config) are warnings, not errors, because projects with different qq versions read the same user config. Only the `review` section of the user config is read. `python3 scripts/qq-config.py review` prints what a review would use, and `qq-config.py field review` adds where each key came from.
+
+The report is named after the reviewer that answered — `Docs/qq/<branch>/neon-code-review_<timestamp>.md` or `claude-code-review_<timestamp>.md`, `<doc>_neon_review.md` or `<doc>_claude_review.md` — and starts with a `> Reviewer: …` line saying why the reviewers before it did not review; no report is left for a reviewer that did not answer. `plan-review.sh --which` prints the reviewers a plan review would try, in order; `/qq:plan` recommends `/qq:codex-plan-review` when it prints any, `/qq:claude-plan-review` otherwise.
 
 ## Install Knobs
 

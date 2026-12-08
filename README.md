@@ -322,6 +322,8 @@ Three files control qq's behavior in your project:
 - **`CLAUDE.md`** — coding standards and compile verification rules scoped to your project. See [`templates/CLAUDE.md.example`](templates/CLAUDE.md.example).
 - **`AGENTS.md`** — architecture rules and review criteria for subagent workflows. See [`templates/AGENTS.md.example`](templates/AGENTS.md.example).
 
+Who reviews when Codex can't (the CLI is not installed, or Codex reports its usage limit) is the `review` section, usually set once per machine in `~/.config/qq/local.yaml`: e.g. Neon through a local command, then Claude with a chosen model and effort. Without it, the Codex reviews fail as before. See [Reviewer Fallback](docs/en/configuration.md#reviewer-fallback).
+
 ## Unity Editor channel
 
 qq reaches an open Unity Editor through the **official Unity CLI** (`unity command` / `unity job`), which talks to Unity's Pipeline server (package `com.unity.pipeline`). When a project has a live `Library/Pipeline/.unity-pipeline-port` and the `unity` CLI is found (on PATH, or wherever `QQ_UNITY_CLI` points), auto-compile runs `unity command recompile`, which works while Unity is unfocused or minimized and never brings its window forward, and `/qq:test` submits EditMode runs as detached jobs and PlayMode runs asynchronously, taking green or red from the test summary rather than from any `success` field.
@@ -636,6 +638,8 @@ work_mode: feature
 - **`qq.yaml`** —— 运行时配置：`work_mode`、`policy_profile`、`trust_level`、`workflow`（重审核 / 原型 loop）、模块选择。内置 profile：`lightweight`、`core`、`feature`、`hardening`。参见 [`templates/qq.yaml.example`](templates/qq.yaml.example)。
 - **`CLAUDE.md`** —— 项目级编码规范和编译验证规则。参见 [`templates/CLAUDE.md.example`](templates/CLAUDE.md.example)。
 - **`AGENTS.md`** —— 子 agent 工作流的架构规则和审阅标准。参见 [`templates/AGENTS.md.example`](templates/AGENTS.md.example)。
+
+Codex 审不了时（没装 CLI，或 Codex 报额度用完）换谁审，由 `review` 段决定，一般在 `~/.config/qq/local.yaml` 里每台机器配一次：比如先经一条本地命令换到 Neon，再换到指定型号和推理强度的 Claude。不配的话，Codex 审查照旧报错。参见 [审查换人](docs/zh-CN/configuration.md#审查换人)。
 
 ## Unity Editor 通道
 
