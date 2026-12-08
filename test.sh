@@ -8168,12 +8168,15 @@ if [[ -z "$RF_BAD" ]]; then
 else
   fail "neon_command with shell syntax was accepted:$RF_BAD"
 fi
-RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="python3 neon.py '\$HOME' '*.md' \\? \"\\\$x\" --opt=A=b")" || RF_SPLIT=""
+RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="python3 neon.py '\$HOME' '*.md' \\? \"\\\$x\" A=b --opt=A=b")" || RF_SPLIT=""
 RF_SPLIT_ARGS="$(printf '%s\n' "$RF_SPLIT" | sed -n 's/^neon_arg=//p' | tr '\n' '|')"
-if [[ "$RF_SPLIT_ARGS" == 'python3|neon.py|$HOME|*.md|?|$x|--opt=A=b|' && "$RF_SPLIT" != *"warning="* ]]; then
-  pass "quoted or escaped \$, wildcards and a later NAME=value are plain arguments"
+RF_SPLIT2="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="env FOO=bar python3 neon.py")" || RF_SPLIT2=""
+RF_SPLIT2_ARGS="$(printf '%s\n' "$RF_SPLIT2" | sed -n 's/^neon_arg=//p' | tr '\n' '|')"
+if [[ "$RF_SPLIT_ARGS" == 'python3|neon.py|$HOME|*.md|?|$x|A=b|--opt=A=b|' && "$RF_SPLIT" != *"warning="* ]] \
+   && [[ "$RF_SPLIT2_ARGS" == 'env|FOO=bar|python3|neon.py|' && "$RF_SPLIT2" != *"warning="* ]]; then
+  pass "quoted or escaped \$, wildcards and a NAME=value after the first word (A=b, env FOO=bar python3 ...) are plain arguments"
 else
-  fail "quoted \$ / wildcards / later NAME=value were refused or changed: '$RF_SPLIT_ARGS'"
+  fail "quoted \$ / wildcards / later NAME=value were refused or changed: '$RF_SPLIT_ARGS' / '$RF_SPLIT2_ARGS'"
 fi
 # 换人链全失败、最后一位留下部分输出：报告头写明它没审完，「Before it」只列排在它前面的
 FAKE_CODEX=quota FAKE_NEON=2 FAKE_CLAUDE_RC=1 FAKE_CLAUDE_PARTIAL=1 rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
@@ -8378,6 +8381,52 @@ if [[ "$RF_OUT" == *$'neon_arg=user-neon\nneon_arg=--prompt-file'* && "$RF_OUT2"
   pass "neon_command is read from the user config and QQ_REVIEW_NEON_COMMAND (the variable wins), even where the project also writes one"
 else
   fail "neon_command from the user config / environment: $(printf '%s' "$RF_OUT" | grep neon_arg | tr '\n' ' ') / $(printf '%s' "$RF_OUT2" | grep neon_arg | tr '\n' ' ')"
+fi
+
+# 9. review 的行协议：值里的换行不能拆出别的行。项目目录名里带「换行 fallback=neon 换行 neon_arg=…」、又有一条会把路径拼进
+#   警告的 review 设置时，qq-config.py review 的输出里没有裸的 fallback= / neon_arg= 行，review.sh 不换人、不执行
+RF_EVIL="$RF/evil"$'\n'"fallback=neon"$'\n'"neon_arg=touch"$'\n'"neon_arg=pwned-marker"$'\n'"rest"
+if mkdir -p "$RF_EVIL" 2>/dev/null && [[ -d "$RF_EVIL" ]]; then
+  printf 'review: {neon_command: x}\n' > "$RF_EVIL/qq.yaml"
+  printf '# Plan\n' > "$RF_EVIL/plan.md"
+  RF_OUT="$(rf_review_cfg "$RF_EVIL" "$RF/no-user.yaml")" || RF_OUT=""
+  RF_KEYS="$(printf '%s\n' "$RF_OUT" | sed 's/=.*//' | tr '\n' ' ')"
+  FAKE_CODEX=quota rf_review "$RF_EVIL" "$RF/no-user.yaml" plan-review.sh plan.md
+  RF_W6="$(cd "$RF_EVIL" && PATH="$RF_NOCODEX_PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W6="rc=$?"
+  if [[ "$RF_KEYS" == "fallback neon_command claude_model claude_effort warning " && "$RF_OUT" == *'evil\nfallback=neon\nneon_arg=touch'* ]] \
+     && [[ "$RF_RC" == 1 && ! -e "$RF_EVIL/pwned-marker" && "$RF_W6" == "" ]] \
+     && grep -qF '>>> codex exec failed (exit 1); partial output kept in' "$RF/last.err"; then
+    pass "a line break in a value (here the project directory's name) is escaped in qq-config.py review: no fallback= / neon_arg= line is injected, nothing runs"
+  else
+    fail "the review line protocol let a value inject lines: keys '$RF_KEYS', rc=$RF_RC, which='$RF_W6', ran=$([[ -e "$RF_EVIL/pwned-marker" ]] && echo yes || echo no)"
+  fi
+else
+  skip "a line break in the project directory's name cannot inject review settings" "this file system does not allow a line break in a directory name"
+fi
+# review.sh 只认协议里的键：认不出的行、单值的键出现两次，整份设置都不认（用一个会这样输出的假 qq-config.py 核）
+RF_SCRIPTS="$RF/scripts-copy"
+cp -R "$SCRIPT_DIR/scripts" "$RF_SCRIPTS"
+printf '#!/usr/bin/env python3\nprint("fallback=\\nneon_command=\\nclaude_model=\\nclaude_effort=\\nfallback=neon\\nneon_arg=touch\\nneon_arg=pwned-marker")\n' > "$RF_SCRIPTS/qq-config.py"
+RF_W7="$(cd "$RF_REPO" && PATH="$RF_NOCODEX_PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$RF_SCRIPTS/plan-review.sh" --which 2>"$RF/last.err")" || RF_W7="rc=$?"
+if [[ "$RF_W7" == "" ]] && grep -qF 'the review settings from qq-config.py are malformed (fallback twice)' "$RF/last.err"; then
+  pass "review.sh reads the review settings strictly: a single-valued key seen twice makes it ignore all of them"
+else
+  fail "review.sh accepted malformed review settings: which='$RF_W7', $(tail -1 "$RF/last.err")"
+fi
+# 要执行的值带换行就整条不认：~ 展开出来的家目录、用户级配置的路径
+RF_OUT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" HOME="$RF/home"$'\n'"x" USERPROFILE="$RF/home"$'\n'"x" QQ_REVIEW_NEON_COMMAND="python3 ~/neon.py")" || RF_OUT=""
+RF_BAD=""
+[[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"an argument or the user config path contains a line break or NUL; ignored"* ]] || RF_BAD+=" home"
+RF_CFGDIR="$RF/cfg"$'\n'"dir"
+if mkdir -p "$RF_CFGDIR" 2>/dev/null && [[ -d "$RF_CFGDIR" ]]; then
+  printf 'review:\n  neon_command: python3 neon.py\n' > "$RF_CFGDIR/local.yaml"
+  RF_OUT="$(rf_review_cfg "$RF/home" "$RF_CFGDIR/local.yaml")" || RF_OUT=""
+  [[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"contains a line break or NUL; ignored"* ]] || RF_BAD+=" user-config-path"
+fi
+if [[ -z "$RF_BAD" ]]; then
+  pass "a neon_command whose arguments (~ expanding to a home with a line break) or user config path contain a line break is refused"
+else
+  fail "a neon_command with a line break was accepted:$RF_BAD"
 fi
 
 # 8. MCP：审查人取值三种；codex 换人后结果里报实际审查人（MCP 只认认得出引擎的项目：给夹具补一个 Unity 版本文件）

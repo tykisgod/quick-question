@@ -87,18 +87,46 @@ review_load_config() {
     echo ">>> Warning: could not read the review settings ($(tail -1 "$err_file")); going on without review.fallback, review.neon_command and the Claude model / effort" >&2
     return 0
   fi
+  # 照协议严格读（见 qq_internal_config.review_protocol_lines）：只认这几个键，fallback、neon_command、claude_model、
+  # claude_effort 各一行、都得有；有认不出的行或者哪个出现两次，就当输出坏了，整份不认
+  local fallback="" model="" effort="" seen=" " malformed=""
+  local -a args=() notes=()
   while IFS= read -r line; do
     line="${line%$'\r'}"
     key="${line%%=*}"
     value="${line#*=}"
+    [[ "$line" == *=* ]] || { malformed="a line without key=value"; break; }
     case "$key" in
-      fallback)      CFG_FALLBACK="$value" ;;
-      neon_arg)      NEON_ARGV+=("$value") ;;
-      claude_model)  CFG_CLAUDE_MODEL="$value" ;;
-      claude_effort) CFG_CLAUDE_EFFORT="$value" ;;
-      warning)       echo ">>> Warning: ${value}" >&2 ;;
+      fallback|neon_command|claude_model|claude_effort)
+        if [[ "$seen" == *" $key "* ]]; then malformed="$key twice"; break; fi
+        seen="${seen}${key} "
+        case "$key" in
+          fallback)      fallback="$value" ;;
+          claude_model)  model="$value" ;;
+          claude_effort) effort="$value" ;;
+        esac
+        ;;
+      neon_arg) args+=("$value") ;;
+      warning)  notes+=("$value") ;;
+      *) malformed="unknown key ${key}"; break ;;
     esac
   done <<< "$out"
+  if [[ -z "$malformed" ]]; then
+    for key in fallback neon_command claude_model claude_effort; do
+      [[ "$seen" == *" $key "* ]] || { malformed="no ${key} line"; break; }
+    done
+  fi
+  if [[ -n "$malformed" ]]; then
+    echo ">>> Warning: the review settings from qq-config.py are malformed (${malformed}); going on without review.fallback, review.neon_command and the Claude model / effort" >&2
+    return 0
+  fi
+  CFG_FALLBACK="$fallback"
+  CFG_CLAUDE_MODEL="$model"
+  CFG_CLAUDE_EFFORT="$effort"
+  if (( ${#args[@]} > 0 )); then NEON_ARGV=("${args[@]}"); fi
+  if (( ${#notes[@]} > 0 )); then
+    for value in "${notes[@]}"; do echo ">>> Warning: ${value}" >&2; done
+  fi
 }
 
 review_label() {

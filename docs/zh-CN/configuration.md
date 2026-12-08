@@ -137,7 +137,7 @@ review:
 | `claude_model` | `QQ_REVIEW_CLAUDE_MODEL` | 所有 Claude 审查的 `--model`：换人换到的，和 `/qq:claude-code-review`、`/qq:claude-plan-review`。 |
 | `claude_effort` | `QQ_REVIEW_CLAUDE_EFFORT` | 所有 Claude 审查的 `--effort`。 |
 
-分层，后面的覆盖前面的：`qq.yaml` → 用户级配置（`~/.config/qq/local.yaml`，或 `QQ_USER_CONFIG` 指的文件；一台机器一份，所有项目和工作区都读）→ `QQ_REVIEW_*` → `.qq/local.yaml`。`neon_command` 例外：它是会被执行的命令，而项目里的文件说不清是谁放的（提交、子模块、压缩包、符号链接），所以只从用户级配置和 `QQ_REVIEW_NEON_COMMAND` 读；写在 `qq.yaml` 或 `.qq/local.yaml` 里的会被忽略，并给一条指到用户级配置的警告。`review` 段里的问题（认不出的审查人、读不了的用户级配置）只出警告、不报错，因为装着不同版本 qq 的项目读的是同一份用户级配置。用户级配置只读 `review` 段。`python3 scripts/qq-config.py review` 打出审查会用的设置，`qq-config.py field review` 还带每个键来自哪一层。
+分层，后面的覆盖前面的：`qq.yaml` → 用户级配置（`~/.config/qq/local.yaml`，或 `QQ_USER_CONFIG` 指的文件；一台机器一份，所有项目和工作区都读）→ `QQ_REVIEW_*` → `.qq/local.yaml`。`neon_command` 例外：它是会被执行的命令，而项目里的文件说不清是谁放的（提交、子模块、压缩包、符号链接），所以只从用户级配置和 `QQ_REVIEW_NEON_COMMAND` 读；写在 `qq.yaml` 或 `.qq/local.yaml` 里的会被忽略，并给一条指到用户级配置的警告。`review` 段里的问题（认不出的审查人、读不了的用户级配置）只出警告、不报错，因为装着不同版本 qq 的项目读的是同一份用户级配置。用户级配置只读 `review` 段。`python3 scripts/qq-config.py review` 打出审查会用的设置，一行一个 `key=值`（值里的控制字符都转义，任何值都多拆不出一行；`neon_command` 拆出的参数或用户级配置的路径带换行时整条不认），`qq-config.py field review` 还带每个键来自哪一层。
 
 报告按实际答上的审查人命名——`Docs/qq/<分支>/neon-code-review_<时刻>.md` 或 `claude-code-review_<时刻>.md`，`<文档>_neon_review.md` 或 `<文档>_claude_review.md`——第一行是 `> Reviewer: …`，写明前面几位为什么没审成；没答上的审查人不留报告。没换过人时（Codex 因为别的原因失败，或者什么都没配），审查失败照旧留下报告，有多少输出留多少，没有就是空的。`plan-review.sh --which` 按顺序打出计划审查会试的审查人；`/qq:plan` 照它推荐：打出任何一位就推荐 `/qq:codex-plan-review`，什么都没打出就推荐 `/qq:claude-plan-review`。
 

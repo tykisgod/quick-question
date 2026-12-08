@@ -694,6 +694,29 @@ def _review_fallback(value: Any, where: str, warnings: list[str]) -> list[str] |
     return names
 
 
+# qq-config.py review 给 review.sh 的是「一行一个 key=value」：值里要是有换行（\r、\n）或 NUL（bash 变量装不下），
+# 一个值就能拆出别的行、冒充 fallback= / neon_arg=。所以要执行的东西（neon_command 拆出的参数、用户级配置的路径）
+# 带这些字符就整条不认，只拿来显示的（警告里拼进去的路径、报错原文）在输出时转义成可见的 \n 这类（_review_protocol_value）。
+_LINE_BREAKERS = re.compile(r"[\r\n\x00]")
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _review_protocol_value(text: str) -> str:
+    """review 协议里的一个值：控制字符一律转义成可见的写法（\n、\r、\x00……），保证一个值只占一行。"""
+    named = {"\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    return _CONTROL_CHARS.sub(lambda match: named.get(match.group(), f"\\x{ord(match.group()):02x}"), text)
+
+
+def review_protocol_lines(review: dict[str, Any]) -> list[str]:
+    """qq-config.py review 的输出：每行 key=value，每个值都过 _review_protocol_value。
+    fallback、neon_command、claude_model、claude_effort 各一行；neon_arg、warning 可以有多行（review.sh 照这个核）。"""
+    lines = [f"fallback={' '.join(review['fallback'])}"]
+    lines += [f"{key}={review[key]}" for key in REVIEW_TEXT_KEYS]
+    lines += [f"neon_arg={arg}" for arg in review["neon_argv"]]
+    lines += [f"warning={warning}" for warning in review["warnings"]]
+    return [line.split("=", 1)[0] + "=" + _review_protocol_value(line.split("=", 1)[1]) for line in lines]
+
+
 def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str | None:
     """一层里的文本键（neon_command、claude_model、claude_effort）。返回 None = 这一层没设。"""
     if value is None or value == {}:
@@ -704,8 +727,8 @@ def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str |
     text = str(value).strip()
     if not text:
         return None
-    if "\n" in text or "\r" in text:
-        warnings.append(f"{where}: key 'review.{key}': must be a single line; ignored")
+    if _LINE_BREAKERS.search(text):
+        warnings.append(f"{where}: key 'review.{key}': must be a single line without control characters; ignored")
         return None
     return text
 
@@ -880,6 +903,13 @@ def resolve_review_config(
                     continue
                 argv = _neon_argv(text, where, warnings)
                 if argv is None:
+                    continue
+                if any(_LINE_BREAKERS.search(arg) for arg in argv) or _LINE_BREAKERS.search(str(user_path)):
+                    # 比如 ~ 展开出来的家目录、用户级配置的路径里带换行：拆出来的参数照样能冒充别的行，整条不认
+                    warnings.append(
+                        f"{where}: key 'review.neon_command': an argument or the user config path contains a line "
+                        f"break or NUL; ignored"
+                    )
                     continue
                 neon_argv = argv
             result[key] = text
@@ -1292,14 +1322,8 @@ def main() -> int:
     project_dir = Path(getattr(args, "project", ".")).resolve()
     try:
         if command == "review":
-            review = resolve_review_config(project_dir)
-            print(f"fallback={' '.join(review['fallback'])}")
-            for key in REVIEW_TEXT_KEYS:
-                print(f"{key}={review[key]}")
-            for arg in review["neon_argv"]:
-                print(f"neon_arg={arg}")
-            for warning in review["warnings"]:
-                print(f"warning={warning}")
+            for line in review_protocol_lines(resolve_review_config(project_dir)):
+                print(line)
             return 0
         payload = resolve_project_config(project_dir, getattr(args, "workflow", ""))
     except ConfigError as exc:
