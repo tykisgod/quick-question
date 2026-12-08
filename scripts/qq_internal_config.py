@@ -5,7 +5,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -57,8 +56,9 @@ WORKFLOWS = ("heavy-review", "prototype-loop")
 # 分层（后面的覆盖前面的）：qq.yaml < 用户级配置（QQ_USER_CONFIG，默认 ~/.config/qq/local.yaml；一台机器配一次，
 # 所有项目和工作区都生效）< 环境变量 QQ_REVIEW_* < .qq/local.yaml。
 # neon_command 是一条会被执行的本地命令：进仓库的 qq.yaml 里写的一律不认（谁都能往仓库里提交），
-# .qq/local.yaml 被 git 跟踪（提交进了仓库）时它里面的也不认，只认用户级配置、没进仓库的 .qq/local.yaml 和环境变量。
-# 它是「一条命令加参数」：按 shell 的词法拆开（引号、反斜杠转义、# 注释），不经 shell 执行，
+# .qq/local.yaml 被 git 跟踪（提交进了仓库）、是符号链接、或者在 git 仓库里却判不了时它里面的也不认，
+# 只认用户级配置、没进仓库的 .qq/local.yaml 和环境变量（见 _untrusted_local_config）。
+# 它是「一条命令加参数」：照 POSIX shell 拆词（引号、反斜杠转义、# 注释、词首 ~），不经 shell 执行，
 # 管道、重定向、; & 这类 shell 写法不支持（出警告、不认）。
 # 这一段的坏值只出警告、跳过那一层，不抛 ConfigError：用户级配置被这台机器上每个项目里装的 qq（版本各不相同）共读，
 # 新版本加的键或审查人到了旧版本那里报错，会让旧项目的 qq-config 整个失效。
@@ -710,70 +710,139 @@ def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str |
     return text
 
 
-# 不经 shell 执行，这些 shell 运算符写进 neon_command 只会被当成普通参数：出警告、不认
-_SHELL_OPERATOR_CHARS = set("();<>|&")
+# neon_command 不经 shell 执行：引号外、没转义的这些字符在 shell 里是运算符（管道、重定向、;、&、子 shell、命令替换），
+# 写进来只会被当成普通参数，所以出警告、不认
+_SHELL_OPERATOR_CHARS = frozenset("();<>|&`")
+# 双引号里反斜杠只转义这几个字符（POSIX），别的反斜杠原样留下
+_DOUBLE_QUOTE_ESCAPES = frozenset('\\"$`')
+_TILDE_USER_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
-def _strip_shell_comment(text: str) -> str:
-    """照 shell 去掉注释：引号外、在词首的 # 起到行尾（shlex 的 comments 连词中间的 # 也当注释，和 shell 不一样）。"""
-    quote = ""
-    escaped = False
-    at_word_start = True
-    for index, char in enumerate(text):
-        if escaped:
-            escaped = False
-        elif quote:
-            if char == quote:
-                quote = ""
-            elif char == "\\" and quote == '"':
-                escaped = True
+def _split_neon_command(text: str) -> list[str]:
+    """照 POSIX shell 拆词，一遍扫原始字符串，引号和转义状态都在手上：
+    单引号里原样；双引号里反斜杠只转义 \\ " $ `；引号外反斜杠转义下一个字符（转义的空白不断词）；
+    引号外、在词首的 # 起到行尾是注释；引号外、在词首、没转义的 ~ 或 ~用户名（到 / 或词尾为止）展开成家目录；
+    $变量 不展开。引号外、没转义的 ();<>|& 和反引号是 shell 写法，抛 ValueError；引号没配对也抛 ValueError。
+    """
+    words: list[str] = []
+    current: list[str] = []
+    in_word = False
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in " \t":
+            if in_word:
+                words.append("".join(current))
+                current = []
+                in_word = False
+            index += 1
             continue
-        elif char == "\\":
-            escaped = True
-        elif char in "'\"":
-            quote = char
-        elif char == "#" and at_word_start:
-            return text[:index]
-        at_word_start = char.isspace() and not escaped
-    return text
+        if char == "#" and not in_word:
+            break
+        if char in _SHELL_OPERATOR_CHARS:
+            raise ValueError(f"shell syntax such as {char} is not supported")
+        if char == "\\":
+            if index + 1 >= length:
+                raise ValueError("a trailing backslash escapes nothing")
+            current.append(text[index + 1])
+            in_word = True
+            index += 2
+            continue
+        if char == "'":
+            end = text.find("'", index + 1)
+            if end < 0:
+                raise ValueError("no closing single quote")
+            current.append(text[index + 1:end])
+            in_word = True
+            index = end + 1
+            continue
+        if char == '"':
+            index += 1
+            while index < length and text[index] != '"':
+                if text[index] == "\\" and index + 1 < length and text[index + 1] in _DOUBLE_QUOTE_ESCAPES:
+                    current.append(text[index + 1])
+                    index += 2
+                else:
+                    current.append(text[index])
+                    index += 1
+            if index >= length:
+                raise ValueError("no closing double quote")
+            in_word = True
+            index += 1
+            continue
+        if char == "~" and not in_word:
+            end = index + 1
+            while end < length and text[end] in _TILDE_USER_CHARS:
+                end += 1
+            if end >= length or text[end] in " \t/":
+                prefix = text[index:end]
+                expanded = os.path.expanduser(prefix)
+                current.append(expanded)
+                in_word = True
+                index = end
+                continue
+        current.append(char)
+        in_word = True
+        index += 1
+    if in_word:
+        words.append("".join(current))
+    return words
 
 
 def _neon_argv(text: str, where: str, warnings: list[str]) -> list[str] | None:
-    """把 neon_command 按 shell 词法拆成参数列表（词首的 # 起是注释，词首的 ~ 展开成家目录）；拆不了或带 shell 写法时返回 None。"""
+    """把 neon_command 拆成参数列表（见 _split_neon_command）；拆不了或带 shell 写法时记警告、返回 None。"""
     try:
-        command = _strip_shell_comment(text)
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        tokens = list(lexer)
-        argv = shlex.split(command)
+        argv = _split_neon_command(text)
     except ValueError as exc:
-        warnings.append(f"{where}: key 'review.neon_command': cannot split it into arguments ({exc}); ignored")
-        return None
-    operators = [token for token in tokens if token and set(token) <= _SHELL_OPERATOR_CHARS]
-    if operators:
         warnings.append(
-            f"{where}: key 'review.neon_command': must be one command with its arguments; shell syntax such as "
-            f"{' '.join(dict.fromkeys(operators))} is not supported; ignored"
+            f"{where}: key 'review.neon_command': must be one command with its arguments ({exc}); ignored"
         )
         return None
-    if not argv:
+    return argv or None
+
+
+def _inside_git_repository(project_dir: Path) -> bool:
+    """往上找得到 .git（目录或 worktree 的文件），或者设了 GIT_DIR，就算在 git 仓库里。只看文件系统，不跑 git。"""
+    if os.environ.get("GIT_DIR"):
+        return True
+    directory = project_dir.resolve()
+    while True:
+        if (directory / ".git").exists():
+            return True
+        if directory.parent == directory:
+            return False
+        directory = directory.parent
+
+
+def _untrusted_local_config(project_dir: Path) -> str | None:
+    """.qq/local.yaml 里的 neon_command 能不能认；不能认时返回原因。
+
+    往不能认的一边判（fail-closed）：.qq 或 local.yaml 是符号链接（读的是仓库里别处的文件）不认；在 git 仓库里时，
+    git 说它被跟踪（按不分大小写的路径判：大小写不敏感的文件系统上 .qq/Local.yaml、.QQ/local.yaml 打开的就是这一份，
+    而 git ls-files 默认按大小写精确比）不认，git 跑不起来或退非 0（索引坏了、dubious ownership……）也不认。
+    只有不在 git 仓库里时不问 git。
+    """
+    qq_dir = project_dir / ".qq"
+    if qq_dir.is_symlink() or (qq_dir / "local.yaml").is_symlink():
+        return "it is reached through a symbolic link"
+    if not _inside_git_repository(project_dir):
         return None
-    return [os.path.expanduser(arg) if arg.startswith("~") else arg for arg in argv]
-
-
-def _git_tracks(project_dir: Path, relative: str) -> bool:
-    """这个文件是不是被 git 跟踪（提交进了仓库，或已暂存）。不是 git 仓库、没装 git 都算没跟踪。"""
     try:
         result = subprocess.run(
-            ["git", "-C", str(project_dir), "ls-files", "--error-unmatch", "--", relative],
+            ["git", "-C", str(project_dir), "ls-files", "-z", "--", ":(icase).qq/local.yaml"],
             capture_output=True,
             text=True,
             check=False,
         )
-    except OSError:
-        return False
-    return result.returncode == 0
+    except OSError as exc:
+        return f"git could not check whether it is committed ({exc})"
+    if result.returncode != 0:
+        detail = (result.stderr.strip().splitlines() or [""])[0]
+        return f"git could not check whether it is committed (git exited {result.returncode}: {detail})"
+    if result.stdout.strip("\0").strip():
+        return "that file is committed to the repository"
+    return None
 
 
 def resolve_review_config(
@@ -826,11 +895,15 @@ def resolve_review_config(
             if text is None:
                 continue
             if key == "neon_command":
-                committed = source == "qq_yaml" or (source == "qq_local_yaml" and _git_tracks(project_dir, ".qq/local.yaml"))
-                if committed:
+                untrusted = None
+                if source == "qq_yaml":
+                    untrusted = "that file is committed to the repository"
+                elif source == "qq_local_yaml":
+                    untrusted = _untrusted_local_config(project_dir)
+                if untrusted:
                     warnings.append(
-                        f"{where}: key 'review.neon_command' is ignored there, since that file is committed to the "
-                        f"repository; set it in {user_path}, an uncommitted .qq/local.yaml or QQ_REVIEW_NEON_COMMAND"
+                        f"{where}: key 'review.neon_command' is ignored there, since {untrusted}; "
+                        f"set it in {user_path}, an uncommitted .qq/local.yaml or QQ_REVIEW_NEON_COMMAND"
                     )
                     continue
                 argv = _neon_argv(text, where, warnings)

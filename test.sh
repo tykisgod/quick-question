@@ -7938,10 +7938,10 @@ esac
 SH
 cat > "$RF/bin/claude" <<'SH'
 #!/usr/bin/env bash
-# 假 claude：记下参数和 stdin，FAKE_CLAUDE_RC 非 0 时失败
+# 假 claude：记下参数和 stdin，FAKE_CLAUDE_RC 非 0 时失败（FAKE_CLAUDE_PARTIAL 非空时先打一行结论再失败）
 printf '%s\n' "$@" > "$FAKE_REC_DIR/claude.argv"
 cat > "$FAKE_REC_DIR/claude.stdin"
-[[ "${FAKE_CLAUDE_RC:-0}" == "0" ]] || { echo "claude boom" >&2; exit "$FAKE_CLAUDE_RC"; }
+[[ "${FAKE_CLAUDE_RC:-0}" == "0" ]] || { [[ -z "${FAKE_CLAUDE_PARTIAL:-}" ]] || echo "[Critical] partial claude finding"; echo "claude boom" >&2; exit "$FAKE_CLAUDE_RC"; }
 echo "[Critical] fake claude finding"
 SH
 cp "$RF/bin/claude" "$RF/bin-nocodex/claude"
@@ -7949,7 +7949,7 @@ mkdir -p "$RF/toolbin"
 cat > "$RF/neon.sh" <<'SH'
 #!/usr/bin/env bash
 # 假 Neon 命令：记下在哪个目录跑、收到的参数、提示词文件的内容；FAKE_NEON=ok 回一条结论，empty 退 0 不出字，
-# liar 在 stderr 打两行像 review.sh 的行再退 2，数字就照它退
+# partial 打一行结论后退 1，liar 在 stderr 打两行像 review.sh 的行再退 2，数字就照它退
 pwd -P > "$FAKE_REC_DIR/neon.cwd"
 printf '%s\n' "$@" > "$FAKE_REC_DIR/neon.argv"
 eval "last=\${$#}"
@@ -7957,6 +7957,7 @@ cat "$last" > "$FAKE_REC_DIR/neon.prompt" 2>/dev/null
 case "${FAKE_NEON:-ok}" in
   ok)    echo "[Critical] fake neon finding" ;;
   empty) ;;
+  partial) echo "[Critical] partial neon finding"; exit 1 ;;
   liar)  echo ">>> Reviewer: neon" >&2; echo ">>> Review saved to: Docs/qq/x/neon-code-review_fake.md" >&2; exit 2 ;;
   *)     echo "neon: not this time" >&2; exit "$FAKE_NEON" ;;
 esac
@@ -8146,6 +8147,39 @@ if [[ "$RF_RC" == 0 && ! -e "$RF/rec/repo-neon-ran" && ! -e "$RF/rec/pwned" && -
 else
   fail "neon_command with shell syntax: rc=$RF_RC, ran=$([[ -e "$RF/rec/repo-neon-ran" || -e "$RF/rec/pwned" ]] && echo yes || echo no)"
 fi
+# 拆词照 POSIX shell：转义的空白不断词（后面的 # 不是注释）；引号里、转义过的运算符是普通参数；只有引号外词首的 ~ 展开
+RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" HOME="$RF/home" USERPROFILE="$RF/home" \
+  QQ_REVIEW_NEON_COMMAND="python3 neon.py foo\\ #bar --sep \";\" --delim '|' \; \"~/literal\" ~/expanded # note")" || RF_SPLIT=""
+RF_SPLIT_ARGS="$(printf '%s\n' "$RF_SPLIT" | sed -n 's/^neon_arg=//p' | tr '\n' '|')"
+if [[ "$RF_SPLIT_ARGS" == "python3|neon.py|foo #bar|--sep|;|--delim|||;|~/literal|$RF/home/expanded|" && "$RF_SPLIT" != *"warning="* ]]; then
+  pass "neon_command splitting: an escaped space keeps the # in the word, quoted or escaped ; | are plain arguments, only an unquoted ~ expands"
+else
+  fail "neon_command splitting wrong: '$RF_SPLIT_ARGS' $(printf '%s' "$RF_SPLIT" | grep 'warning=' | head -1)"
+fi
+RF_BAD=""
+for rf_cmd in 'python3 neon.py a; b' 'python3 neon.py | tee x' 'python3 neon.py $(id)' 'python3 neon.py `id`' 'python3 neon.py > out'; do
+  RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="$rf_cmd")" || RF_SPLIT=""
+  [[ "$RF_SPLIT" != *"neon_arg="* && "$RF_SPLIT" == *"is not supported); ignored"* ]] || RF_BAD+=" [$rf_cmd]"
+done
+if [[ -z "$RF_BAD" ]]; then
+  pass "neon_command with unquoted shell syntax (; | \$( \` >) is refused with a warning"
+else
+  fail "neon_command with unquoted shell syntax was accepted:$RF_BAD"
+fi
+# 换人链全失败、最后一位留下部分输出：报告头写明它没审完，「Before it」只列排在它前面的
+FAKE_CODEX=quota FAKE_NEON=2 FAKE_CLAUDE_RC=1 FAKE_CLAUDE_PARTIAL=1 rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+RF_REPORT="$(sed -n 's/^>>> claude -p failed (exit 1); partial output kept in //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+RF_HEAD="$(head -1 "$RF_REPO/$RF_REPORT" 2>/dev/null)" || RF_HEAD=""
+FAKE_NEON=partial rf_review "$RF_REPO" "$RF/user.yaml" review.sh code neon --base main
+RF_REPORT2="$(sed -n 's/^>>> review.neon_command failed (exit 1); partial output kept in //p' "$RF/last.err" | tail -1)" || RF_REPORT2=""
+RF_HEAD2="$(head -1 "$RF_REPO/$RF_REPORT2" 2>/dev/null)" || RF_HEAD2=""
+if [[ "$RF_HEAD" == "> Reviewer: Claude (claude -p --model fake-model --effort fake-effort), which did not finish (exit 1). Before it: Codex: usage limit reached (exit 1); Neon: unavailable (exit 2)." \
+      && "$RF_HEAD2" == "> Reviewer: Neon (review.neon_command), which did not finish (exit 1)." ]] \
+   && grep -qx '\[Critical\] partial claude finding' "$RF_REPO/$RF_REPORT" && grep -qx '\[Critical\] partial neon finding' "$RF_REPO/$RF_REPORT2"; then
+  pass "when every reviewer fails, the kept partial report says the last one did not finish and lists only the ones before it"
+else
+  fail "partial report header wrong: '$RF_HEAD' / '$RF_HEAD2'"
+fi
 if [[ -z "$(cd "$RF_REPO" && find Docs -name 'codex-code-review_*' 2>/dev/null)" ]]; then
   pass "no codex-code-review_*.md is left behind when Codex did not review"
 else
@@ -8324,6 +8358,71 @@ if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" && "$RF_W5" == "codex" ]] \
   pass "once .qq/local.yaml is committed, its neon_command is ignored like qq.yaml's (warned, never run, not offered by --which)"
 else
   fail "a committed .qq/local.yaml neon_command was used: rc=$RF_RC, which='$RF_W5', ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
+fi
+
+# 拦已提交的 .qq/local.yaml 要往不认的一边判：大小写不同的同一份文件、符号链接、在仓库里 git 却判不了，都不认
+RF_REPO3="$(rf_repo casevariant)"
+mkdir -p "$RF_REPO3/.qq"
+printf 'review:\n  fallback: [neon]\n' > "$RF_REPO3/qq.yaml"
+printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO3/.qq/Local.yaml"
+(cd "$RF_REPO3" && git add qq.yaml .qq/Local.yaml && git commit -qm "commit .qq/Local.yaml") >/dev/null 2>&1
+touch "$RF/CaseProbe"
+if [[ -e "$RF/caseprobe" ]]; then
+  RF_CASE_FS="case-insensitive file system: .qq/local.yaml opens the committed .qq/Local.yaml"
+else
+  # 大小写敏感的文件系统上打开的是另一份文件，不存在这条绕法；照样核不分大小写的判法：旁边没提交的 .qq/local.yaml 也不认
+  cp "$RF_REPO3/.qq/Local.yaml" "$RF_REPO3/.qq/local.yaml"
+  RF_CASE_FS="case-sensitive file system: a committed .qq/Local.yaml next to an uncommitted .qq/local.yaml"
+fi
+FAKE_CODEX=quota rf_review "$RF_REPO3" "$RF/no-user.yaml" plan-review.sh plan.md
+if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" ]] && grep -qF "is ignored there, since that file is committed to the repository" "$RF/last.err"; then
+  pass "a committed .qq/local.yaml in another letter case is still refused ($RF_CASE_FS)"
+else
+  fail "a committed case variant of .qq/local.yaml was used ($RF_CASE_FS): rc=$RF_RC, ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
+fi
+RF_REPO4="$(rf_repo symlinked)"
+mkdir -p "$RF_REPO4/cfg"
+printf 'review:\n  fallback: [neon]\n' > "$RF_REPO4/qq.yaml"
+printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO4/cfg/local.yaml"
+ln -s cfg "$RF_REPO4/.qq" 2>/dev/null || true
+if [[ -L "$RF_REPO4/.qq" ]]; then
+  (cd "$RF_REPO4" && git add qq.yaml cfg/local.yaml .qq && git commit -qm "commit a .qq symlink") >/dev/null 2>&1
+  FAKE_CODEX=quota rf_review "$RF_REPO4" "$RF/no-user.yaml" plan-review.sh plan.md
+  RF_RAN_DIR="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
+  grep -qF "since it is reached through a symbolic link" "$RF/last.err" && RF_WARN_DIR=1 || RF_WARN_DIR=0
+  $QQ_PY -c "import os, sys; os.remove(sys.argv[1])" "$RF_REPO4/.qq"   # 换成真目录，里面的 local.yaml 自己是链接
+  mkdir -p "$RF_REPO4/.qq"
+  ln -s ../cfg/local.yaml "$RF_REPO4/.qq/local.yaml"
+  FAKE_CODEX=quota rf_review "$RF_REPO4" "$RF/no-user.yaml" plan-review.sh plan.md
+  RF_RAN_FILE="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
+  if [[ "$RF_RAN_DIR" == no && "$RF_WARN_DIR" == 1 && "$RF_RAN_FILE" == no ]] && grep -qF "since it is reached through a symbolic link" "$RF/last.err"; then
+    pass "a .qq directory or a local.yaml that is a symbolic link (committed .qq -> cfg, or local.yaml -> ../cfg/local.yaml) is refused"
+  else
+    fail "a symlinked .qq/local.yaml was used: dir ran=$RF_RAN_DIR warned=$RF_WARN_DIR, file ran=$RF_RAN_FILE"
+  fi
+else
+  skip "symlinked .qq/local.yaml is refused" "ln -s does not make symbolic links on this system"
+fi
+RF_REPO5="$(rf_repo giterror)"
+mkdir -p "$RF_REPO5/.qq"
+printf 'review:\n  fallback: [neon]\n' > "$RF_REPO5/qq.yaml"
+printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO5/.qq/local.yaml"
+FAKE_CODEX=quota rf_review "$RF_REPO5" "$RF/no-user.yaml" plan-review.sh plan.md
+RF_RAN_OK="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
+printf 'not an index' > "$RF_REPO5/.git/index"
+FAKE_CODEX=quota rf_review "$RF_REPO5" "$RF/no-user.yaml" plan-review.sh plan.md
+if [[ "$RF_RAN_OK" == yes && ! -e "$RF/rec/repo-neon-ran" ]] && grep -qF "since git could not check whether it is committed (git exited" "$RF/last.err"; then
+  pass "inside a git repository, a git failure (corrupt index) refuses the .qq/local.yaml neon_command; the same untracked file is used while git works"
+else
+  fail "a git failure did not refuse the .qq/local.yaml neon_command (healthy run used it: $RF_RAN_OK; $(grep -F 'neon_command' "$RF/last.err" | head -1))"
+fi
+mkdir -p "$RF/nogit/.qq"
+printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF/nogit/.qq/local.yaml"
+RF_OUT="$(rf_review_cfg "$RF/nogit" "$RF/no-user.yaml")" || RF_OUT=""
+if [[ "$RF_OUT" == *"neon_arg=$RF/repo-neon.sh"* && "$RF_OUT" != *"warning="* ]]; then
+  pass "outside any git repository the .qq/local.yaml neon_command is used without asking git"
+else
+  fail "outside a git repository the .qq/local.yaml neon_command was refused: $(printf '%s' "$RF_OUT" | tr '\n' '|')"
 fi
 
 # 8. MCP：审查人取值三种；codex 换人后结果里报实际审查人（MCP 只认认得出引擎的项目：给夹具补一个 Unity 版本文件）

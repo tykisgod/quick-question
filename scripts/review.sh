@@ -454,9 +454,10 @@ review_run_neon() {
 }
 
 # 排在前面的几位为什么没审成，连成一句（只在 NOTES 不空时调：bash 3.2 在 set -u 下展开空数组会报错）
+# review_notes [条数]：只连前几条（默认全部）
 review_notes() {
-  local joined="" note
-  for note in "${NOTES[@]}"; do joined="${joined:+${joined}; }${note}"; done
+  local count="${1:-${#NOTES[@]}}" joined="" i
+  for (( i = 0; i < count; i++ )); do joined="${joined:+${joined}; }${NOTES[$i]}"; done
   printf '%s' "$joined"
 }
 
@@ -474,6 +475,7 @@ ACTUAL_OUT=""
 LAST_RAN=""
 LAST_OUT=""
 LAST_STATUS=1
+LAST_NOTES_BEFORE=0   # 最后真跑的那一位开跑前已有几条记录：它自己的失败记录不算「排在它前面的」
 idx=0
 while (( idx < ${#CHAIN[@]} )); do
   reviewer="${CHAIN[$idx]}"
@@ -485,6 +487,7 @@ while (( idx < ${#CHAIN[@]} )); do
   fi
   out="$(mktemp "$QQ_TEMP_DIR/qq-review-out.XXXXXX")"
   TMP_FILES+=("$out")
+  LAST_NOTES_BEFORE=${#NOTES[@]}
   status=0
   case "$reviewer" in
     codex)  review_run_codex "$out" || status=$? ;;
@@ -552,19 +555,25 @@ review_report_path() {
   printf '%s' "$file"
 }
 
-# review_write_report <审查人> <输出文件>：建报告；换过人的，第一行写谁审的、前面几位为什么没审成
+# review_write_report <审查人> <输出文件> <排在它前面的记录条数> [<它失败的退出码>]：建报告。
+# 换过人的第一行写谁审的、排在它前面的几位为什么没审成；换人链全失败、留下最后一位的部分输出时写明它没审完。
+# 条数为 0 又没给退出码（没换过人）就不写这一行，报告和换人之前一样。
 review_write_report() {
-  local reviewer="$1" out="$2" report who
+  local reviewer="$1" out="$2" before="$3" failed="${4:-}" report who header=""
   report="$(review_report_path "$reviewer")" || return 1
+  if (( before > 0 )) || [[ -n "$failed" ]]; then
+    case "$reviewer" in
+      codex) who="Codex" ;;
+      neon) who="Neon (review.neon_command)" ;;
+      claude) who="Claude (claude ${CLAUDE_ARGS[*]})" ;;
+    esac
+    header="> Reviewer: ${who}"
+    if [[ -n "$failed" ]]; then header="${header}, which did not finish (exit ${failed})"; fi
+    if (( before > 0 )); then header="${header}. Before it: $(review_notes "$before")"; fi
+    header="${header}."
+  fi
   {
-    if (( ${#NOTES[@]} > 0 )); then
-      case "$reviewer" in
-        codex) who="Codex" ;;
-        neon) who="Neon (review.neon_command)" ;;
-        claude) who="Claude (claude ${CLAUDE_ARGS[*]})" ;;
-      esac
-      printf '> Reviewer: %s. Before it: %s.\n\n' "$who" "$(review_notes)"
-    fi
+    if [[ -n "$header" ]]; then printf '%s\n\n' "$header"; fi
     cat "$out"
   } > "$report" || { echo "Error: could not write the review to ${report}" >&2; return 1; }
   printf '%s' "$report"
@@ -573,13 +582,13 @@ review_write_report() {
 if [[ -z "$ACTUAL" ]]; then
   if (( ${#NOTES[@]} == 0 )); then
     # 没换过人：主审查人自己失败了，照换人之前的样子留报告（没输出也留，计划审查的同名报告因此被清空）、说同一句话
-    REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT")" || exit 1
+    REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT" 0)" || exit 1
     echo ">>> $(review_cmd_label "$LAST_RAN") failed (exit ${LAST_STATUS}); partial output kept in ${REPORT}" >&2
     exit "$LAST_STATUS"
   fi
   echo ">>> No reviewer finished. $(review_notes)" >&2
   if [[ -n "$LAST_RAN" ]]; then
-    if [[ -s "$LAST_OUT" ]] && REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT")"; then
+    if [[ -s "$LAST_OUT" ]] && REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT" "$LAST_NOTES_BEFORE" "$LAST_STATUS")"; then
       echo ">>> $(review_cmd_label "$LAST_RAN") failed (exit ${LAST_STATUS}); partial output kept in ${REPORT}" >&2
     else
       echo ">>> $(review_cmd_label "$LAST_RAN") failed (exit ${LAST_STATUS}); it wrote no review" >&2
@@ -588,7 +597,7 @@ if [[ -z "$ACTUAL" ]]; then
   exit "$LAST_STATUS"
 fi
 
-REPORT="$(review_write_report "$ACTUAL" "$ACTUAL_OUT")" || exit 1
+REPORT="$(review_write_report "$ACTUAL" "$ACTUAL_OUT" "${#NOTES[@]}")" || exit 1
 
 echo "" >&2
 echo ">>> Review saved to: ${REPORT}" >&2

@@ -133,11 +133,11 @@ review:
 | 键 | 环境变量 | 含义 |
 |---|---|---|
 | `fallback` | `QQ_REVIEW_FALLBACK`（如 `neon,claude`） | Codex 之后依次试的审查人：`neon`、`claude`。这台机器上没配好的（没有 `neon_command`、没装 `claude`）跳过。 |
-| `neon_command` | `QQ_REVIEW_NEON_COMMAND` | 审一份提示词文件的一条命令加参数。qq 照 POSIX shell 拆词的规矩把它拆成参数（引号、反斜杠转义、`#` 注释；词首的 `~` 是家目录；`$变量` 不展开；Windows 上路径用正斜杠或单引号），不经 shell、在项目根目录下直接执行，把提示词文件的路径追加成最后一个参数。管道、重定向、`;`、`&` 这类 shell 写法不支持：这样写的会被忽略并给一条警告。它把审查结论打到标准输出、退 0。退 2 表示用不上，退 1 表示没跑成；任何非 0 退出或者没有输出，都换下一位。 |
+| `neon_command` | `QQ_REVIEW_NEON_COMMAND` | 审一份提示词文件的一条命令加参数。qq 照 POSIX shell 拆词的规矩把它拆成参数（引号、反斜杠转义、词首的 `#` 起是注释；引号外词首的 `~` 是家目录；`$变量` 不展开；Windows 上路径用正斜杠或单引号），不经 shell、在项目根目录下直接执行，把提示词文件的路径追加成最后一个参数。引号外的管道、重定向、`;`、`&`、`(` `)`、反引号这类 shell 写法不支持：这样写的会被忽略并给一条警告（加了引号或转义的就是普通参数）。它把审查结论打到标准输出、退 0。退 2 表示用不上，退 1 表示没跑成；任何非 0 退出或者没有输出，都换下一位。 |
 | `claude_model` | `QQ_REVIEW_CLAUDE_MODEL` | 所有 Claude 审查的 `--model`：换人换到的，和 `/qq:claude-code-review`、`/qq:claude-plan-review`。 |
 | `claude_effort` | `QQ_REVIEW_CLAUDE_EFFORT` | 所有 Claude 审查的 `--effort`。 |
 
-分层，后面的覆盖前面的：`qq.yaml` → 用户级配置（`~/.config/qq/local.yaml`，或 `QQ_USER_CONFIG` 指的文件；一台机器一份，所有项目和工作区都读）→ `QQ_REVIEW_*` → `.qq/local.yaml`。`neon_command` 会被执行，所以从不读进了仓库的文件：写在 `qq.yaml` 里的、写在被 git 跟踪的 `.qq/local.yaml` 里的，都会被忽略并给一条警告。`review` 段里的问题（认不出的审查人、读不了的用户级配置）只出警告、不报错，因为装着不同版本 qq 的项目读的是同一份用户级配置。用户级配置只读 `review` 段。`python3 scripts/qq-config.py review` 打出审查会用的设置，`qq-config.py field review` 还带每个键来自哪一层。
+分层，后面的覆盖前面的：`qq.yaml` → 用户级配置（`~/.config/qq/local.yaml`，或 `QQ_USER_CONFIG` 指的文件；一台机器一份，所有项目和工作区都读）→ `QQ_REVIEW_*` → `.qq/local.yaml`。`neon_command` 会被执行，所以从不读进了仓库的文件。写在 `qq.yaml` 里的会被忽略并给一条警告；`.qq/local.yaml` 被 git 跟踪（大小写不同也算）、本身是或经过符号链接、或者在 git 仓库里 git 命令出错判不了时，里面的也一样；不在 git 仓库里时 `.qq/local.yaml` 照常用。`review` 段里的问题（认不出的审查人、读不了的用户级配置）只出警告、不报错，因为装着不同版本 qq 的项目读的是同一份用户级配置。用户级配置只读 `review` 段。`python3 scripts/qq-config.py review` 打出审查会用的设置，`qq-config.py field review` 还带每个键来自哪一层。
 
 报告按实际答上的审查人命名——`Docs/qq/<分支>/neon-code-review_<时刻>.md` 或 `claude-code-review_<时刻>.md`，`<文档>_neon_review.md` 或 `<文档>_claude_review.md`——第一行是 `> Reviewer: …`，写明前面几位为什么没审成；没答上的审查人不留报告。没换过人时（Codex 因为别的原因失败，或者什么都没配），审查失败照旧留下报告，有多少输出留多少，没有就是空的。`plan-review.sh --which` 按顺序打出计划审查会试的审查人；`/qq:plan` 照它推荐：打出任何一位就推荐 `/qq:codex-plan-review`，什么都没打出就推荐 `/qq:claude-plan-review`。
 
