@@ -20,7 +20,7 @@ Try in priority order:
 1. If the user specified a file path, use it
 2. Otherwise check the current conversation for a Claude-generated plan and use the latest one
 3. If no plan file exists, **review the current conversation context** — find the most recently discussed design proposal, refactoring suggestion, or review conclusion, write it as a temporary spec file (`Docs/qq/<branch-name>/tmp-review-spec_<YYYYMMDD-HHmm>.md`, timestamped with the current time), then review that file. Get the branch name with: `git branch --show-current | tr '/' '_'`
-4. Final fallback: use `ls -t Docs/**/*.md | grep -v '/qq/' | grep -vE '(_review|-review_[^/]*)\.md$' | head -1` to find the most recently modified design document (excluding qq-generated artifacts and review reports: `<doc>_review.md`, `<doc>_claude_review.md`, `claude-code-review_<timestamp>.md`, including ones older qq versions left in `Docs/<branch>/`)
+4. Final fallback: use `ls -t Docs/**/*.md | grep -v '/qq/' | grep -vE '(_review|-review_[^/]*)\.md$' | head -1` to find the most recently modified design document (excluding qq-generated artifacts and review reports: `<doc>_review.md`, `<doc>_neon_review.md`, `<doc>_claude_review.md`, `<reviewer>-code-review_<timestamp>.md`, including ones older qq versions left in `Docs/<branch>/`)
 
 ### 2. Review Loop
 
@@ -36,7 +36,7 @@ Run in the background (Bash tool, `run_in_background: true`):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/bin/claude-plan-review.sh <file_path>
 ```
-The script calls `claude -p` and writes results to stdout and `<filename>_claude_review.md` (same directory as the document).
+The script calls `claude -p` (with `--model` / `--effort` when `review.claude_model` / `review.claude_effort` are set in the qq config) and writes results to stdout and `<filename>_claude_review.md` (same directory as the document).
 It always points the reviewer at the project root's `CLAUDE.md` and adds a provenance check, even with a custom prompt; don't repeat them in your round-2 prompt.
 A review takes 2-5 minutes and you are notified when it finishes.
 

@@ -167,9 +167,9 @@ qq-decisions.py add --project . --phase plan --key "<decision>" --value "<choice
 
 ## 6. Handoff
 
-Plan review comes before execution; don't offer `/qq:execute` directly. Check for Codex CLI with `which codex 2>/dev/null || where codex 2>/dev/null`:
+Plan review comes before execution; don't offer `/qq:execute` directly. Pick the reviewer with `"${CLAUDE_PLUGIN_ROOT}/bin/plan-review.sh" --which`: it prints the reviewers `/qq:codex-plan-review` would try, in order — `codex` when the Codex CLI is installed, then those of `review.fallback` that can run here (`neon` when `review.neon_command` is set, `claude` when the Claude CLI is installed).
 
-- **Codex available** → recommend `/qq:codex-plan-review`
-- **Codex not available** → recommend `/qq:claude-plan-review`
+- **It prints a reviewer** → recommend `/qq:codex-plan-review`, naming the first one it printed (e.g. "Codex"; "Neon, then Claude" when Codex is not installed)
+- **It prints nothing** → recommend `/qq:claude-plan-review`
 
-**`--auto` mode:** run the Codex check first, then `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:plan" --next-skill "<the review skill chosen above>" --plan-doc "<saved-plan-path>" --design-doc "<design-doc-path, if the input was one>"`, then invoke that skill with `--auto`.
+**`--auto` mode:** pick the reviewer first, then `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:plan" --next-skill "<the review skill chosen above>" --plan-doc "<saved-plan-path>" --design-doc "<design-doc-path, if the input was one>"`, then invoke that skill with `--auto`.

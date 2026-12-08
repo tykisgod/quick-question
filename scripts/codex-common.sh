@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# codex-common.sh — Shared Codex CLI helpers for code-review.sh / plan-review.sh.
+# codex-common.sh — Shared Codex CLI helpers for review.sh (the Codex reviewer).
 # Source this file; it defines functions only. qq_codex_run toggles errexit internally and restores it.
 #
 #   qq_codex_resolve_effort <requested>   -> sets QQ_CODEX_EFFORT_RESOLVED ("" = inherit config.toml)
-#   qq_codex_run <prompt-file> <out-file> -> runs `codex exec`, tees stdout, returns non-zero on failure
+#   qq_codex_run <prompt-file> <out-file> -> runs `codex exec`, tees stdout, returns non-zero on failure;
+#                                            sets QQ_CODEX_USAGE_LIMIT=1 when the failure is Codex's usage limit
 #
 # 推理强度：
 #   - 显式（--effort / QQ_CODEX_EFFORT）按 codex 实际会用的模型所支持的档位校验后透传；值为 `config` 时沿用 config.toml。
@@ -143,13 +144,22 @@ qq_codex_resolve_effort() {
   fi
 }
 
+# codex 报额度用完时的原文是一行「You've hit your usage limit. … or try again at <时刻>.」（也有大写的「Try again at」），
+# 照它认：同一行里既有 usage limit 又有 try again at，不分大小写。审查人换人（review.sh）只认这一种。
+# 不用管道：调用方开着 pipefail，grep -q 认到就提前退出，上游会吃 SIGPIPE、整条管道判成失败。
+qq_codex_usage_limit_hit() {
+  grep -qsiE 'usage limit.*try again at|try again at.*usage limit' "$@"
+}
+
 # 跑一次 codex exec：提示词从文件走 stdin；stdout（审查结论）实时上终端并写进 out-file；
 # stderr（进度与报错）先落临时文件、codex 结束后整体回显——不用进程替换，收尾时没有还在写的后台进程。
-# codex 失败或 out-file 写不进去都返回非零；codex 失败且是「CLI 太旧不认识配置里的模型」时额外给升级提示
-# （只在失败时认这条报错：成功的审查结论或 codex 打印的工具输出里也可能出现这句原文）。
+# codex 失败或 out-file 写不进去都返回非零；codex 失败且是「CLI 太旧不认识配置里的模型」时额外给升级提示，
+# 失败且是额度用完时置 QQ_CODEX_USAGE_LIMIT=1
+# （两条都只在失败时认：成功的审查结论或 codex 打印的工具输出里也可能出现这些原文）。
 qq_codex_run() {
   local prompt_file="$1" out_file="$2" err_file had_errexit=0 codex_status tee_status
   local -a effort_args=() statuses=()
+  QQ_CODEX_USAGE_LIMIT=0
   [[ -n "${QQ_CODEX_EFFORT_RESOLVED:-}" ]] && effort_args=(-c "model_reasoning_effort=\"${QQ_CODEX_EFFORT_RESOLVED}\"")
   err_file="$(mktemp "${QQ_TEMP_DIR:-/tmp}/qq-codex-err.XXXXXX")"
   [[ $- == *e* ]] && had_errexit=1
@@ -169,6 +179,9 @@ qq_codex_run() {
     echo ">>> Codex rejected the configured model ($(qq_codex_model_info | sed -n 1p))." >&2
     echo ">>> The usual cause is an outdated CLI ($(codex --version 2>/dev/null | head -1)) that predates the model;" >&2
     echo ">>> the desktop app may already bundle a newer one. Update: npm i -g @openai/codex@latest" >&2
+  fi
+  if (( codex_status != 0 )) && qq_codex_usage_limit_hit "$err_file" "$out_file"; then
+    QQ_CODEX_USAGE_LIMIT=1
   fi
   rm -f "$err_file"
   if (( codex_status != 0 )); then

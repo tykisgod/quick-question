@@ -19,7 +19,7 @@ Try in order of priority:
 1. If the user specified a file path, use it
 2. Otherwise check the current conversation for a Claude-generated plan (typically under `Docs/` or similar), use the most recent one
 3. If no plan file exists either, **review the current conversation context** — find the most recently discussed design proposal, refactoring suggestion, or review conclusion, write it as a temporary spec file (`Docs/qq/<branch-name>/tmp-review-spec_<YYYYMMDD-HHmm>.md`, timestamped). Get branch name with: `git branch --show-current | tr '/' '_'`
-4. Last resort: use `ls -t Docs/**/*.md | grep -v '/qq/' | grep -vE '(_review|-review_[^/]*)\.md$' | head -1` to find the most recently modified design document (excluding qq-generated artifacts and review reports: `<doc>_review.md`, `<doc>_claude_review.md`, `codex-code-review_<timestamp>.md`, including ones older qq versions left in `Docs/<branch>/`)
+4. Last resort: use `ls -t Docs/**/*.md | grep -v '/qq/' | grep -vE '(_review|-review_[^/]*)\.md$' | head -1` to find the most recently modified design document (excluding qq-generated artifacts and review reports: `<doc>_review.md`, `<doc>_neon_review.md`, `<doc>_claude_review.md`, `<reviewer>-code-review_<timestamp>.md`, including ones older qq versions left in `Docs/<branch>/`)
 
 ### 2. Review Loop
 
@@ -35,7 +35,9 @@ Run in the background (Bash tool, `run_in_background: true`):
 ${CLAUDE_PLUGIN_ROOT}/bin/plan-review.sh <file_path>
 ```
 The script calls `codex exec --sandbox read-only` and writes results to stdout and `<filename>_review.md` (same directory as the document).
-It always points Codex at the project root's `CLAUDE.md` and adds a provenance check, even with a custom prompt; don't repeat them in your round-2 prompt.
+It always points the reviewer at the project root's `CLAUDE.md` and adds a provenance check, even with a custom prompt; don't repeat them in your round-2 prompt.
+
+**When Codex can't review:** if the Codex CLI is not installed, or Codex fails with its usage limit, the script moves down `review.fallback` from the qq config (usually set once per machine, e.g. `[neon, claude]`; see the configuration reference, Reviewer fallback): Neon runs `review.neon_command`, Claude runs `claude -p` with `review.claude_model` / `review.claude_effort`. It skips a reviewer that is not set up and moves on when Neon fails. The report is then `<filename>_neon_review.md` or `<filename>_claude_review.md` and starts with a line saying who reviewed and why the earlier ones didn't; the rest of this skill runs unchanged. With no `review.fallback`, or on any other Codex error, the run fails as before: report the error, don't switch reviewers by hand.
 A review takes 5-10 minutes and you are notified when it finishes; meanwhile you can keep talking with the user.
 
 **Round 2 onward:** If the previous round had findings marked as over-engineered, append a custom prompt with context:
@@ -44,7 +46,7 @@ ${CLAUDE_PLUGIN_ROOT}/bin/plan-review.sh <file_path> "Review the updated documen
 ```
 
 #### 2b. Read and Summarize Review Results
-Read `<filename>_review.md` and summarize the findings for the user by severity (`[Critical]`, `[Moderate]`, `[Suggestion]`).
+Read the report named on the script's `>>> Review saved to:` line (`<filename>_review.md` unless a fallback answered; then say which reviewer did) and summarize the findings for the user by severity (`[Critical]`, `[Moderate]`, `[Suggestion]`).
 
 #### 2c. Independent Verification
 Verify every critical and moderate finding with a subagent, not with a quick look of your own.
@@ -98,6 +100,6 @@ After the review loop ends, recommend the next step, and list every "Needs the u
 **`--auto` mode:** run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:codex-plan-review" --next-skill "/qq:execute"`, then invoke `/qq:execute <path> --auto`.
 
 ## Notes
-- `plan-review.sh` needs a configured Codex CLI.
+- `plan-review.sh` needs a configured Codex CLI, or a `review.fallback` with a reviewer that can run.
 - Do not change design intent on your own initiative — only fix issues identified by the review
 - When editing, preserve the document's overall structure; only change what needs to change

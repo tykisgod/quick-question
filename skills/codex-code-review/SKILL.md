@@ -56,6 +56,8 @@ The script runs `codex exec` on a diff it builds, with the Unity best-practice c
 
 Override reasoning effort per run with `--effort <level>` (any level the model supports, e.g. `high`, `xhigh`, `ultra`; `config` inherits `~/.codex/config.toml`) or globally via the `QQ_CODEX_EFFORT` env var. If Codex answers 400 "model is not supported when using Codex with a ChatGPT account", the CLI is usually older than the model: `npm i -g @openai/codex@latest`.
 
+**When Codex can't review:** if the Codex CLI is not installed, or Codex fails with its usage limit, the script moves down `review.fallback` from the qq config (usually set once per machine, e.g. `[neon, claude]`; see the configuration reference, Reviewer fallback): Neon runs `review.neon_command`, Claude runs `claude -p` with `review.claude_model` / `review.claude_effort`. It skips a reviewer that is not set up and moves on when Neon fails. The report is named after the reviewer that answered (`neon-code-review_<timestamp>.md`, `claude-code-review_<timestamp>.md`, same folder) and starts with a line saying who reviewed and why the earlier ones didn't; the rest of this skill runs unchanged. With no `review.fallback`, or on any other Codex error, the run fails as before: report the error, don't switch reviewers by hand.
+
 A review takes 5-15 minutes and you are notified when it finishes; meanwhile you can keep talking with the user.
 
 **From round 2 onward:** If round 1 ran with a custom `--prompt`, round 2's keeps it and replays round 1's Criticals: [`shared/large-work.md`](../../shared/large-work.md) §Round 2. If the previous round had findings deemed over-engineered, append `--prompt` to the round-2 arguments (see Spec Check):
@@ -64,7 +66,7 @@ ${CLAUDE_PLUGIN_ROOT}/bin/code-review.sh <round-2 arguments> --prompt "Review th
 ```
 
 #### b. Read and Summarize Review Results
-Read the output file and summarize the findings for the user by severity (`[Critical]`, `[Moderate]`, `[Suggestion]`), with any `[Spec]` items (only with `--spec`) listed apart from the severities.
+Read the report named on the script's `>>> Review saved to:` line (after a fallback it is not `codex-code-review_*`; say which reviewer answered) and summarize the findings for the user by severity (`[Critical]`, `[Moderate]`, `[Suggestion]`), with any `[Spec]` items (only with `--spec`) listed apart from the severities.
 
 #### c. Independent Verification
 Verify every critical and moderate finding with a subagent, not with a quick look of your own. Verify Missing, Wrong, and Unrequested `[Spec]` items the same way, passing the spec paths. Needs-runtime-check items and the not-due-yet line are not verified: give the user at most 5 runtime checks (the likeliest to be wrong); the rest stay in the review file.
@@ -131,6 +133,6 @@ After the review loop ends, recommend the next step:
 **`--auto` mode:** run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:codex-code-review" --next-skill "/qq:test"`, then invoke `/qq:test --auto`.
 
 ## Notes
-- `code-review.sh` needs a configured Codex CLI.
+- `code-review.sh` needs a configured Codex CLI, or a `review.fallback` with a reviewer that can run.
 - **Zero findings on a 20+ file diff is suspicious**: usually a lowered reasoning effort (check the codex header line `reasoning effort:` and that no `--effort`/`QQ_CODEX_EFFORT` override lowered it) or env/tooling errors. Re-run without an effort override and check stdout for errors before accepting a clean result.
 - When fixing, only address the actual issues Codex identified — do not opportunistically refactor surrounding code

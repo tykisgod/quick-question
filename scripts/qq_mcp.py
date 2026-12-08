@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import traceback
 from datetime import datetime, timezone
@@ -56,6 +57,18 @@ class BridgeAdapter(Protocol):
 
     def tool_result(self, structured: dict[str, Any], is_error: bool | None = None) -> dict[str, Any]:
         ...
+
+
+# 审查人取值（review.sh 的第二个参数）。codex 在 Codex 没装或额度用完时按 review.fallback 往下换，
+# 结果里的 reviewer 是实际审的那一位（review.sh 在 stderr 打的 ">>> Reviewer: <名>"）
+REVIEWERS = ("claude", "codex", "neon")
+REVIEWER_DESCRIPTION = (
+    "Which reviewer to use. codex moves down review.fallback (e.g. [neon, claude]) when Codex is not installed "
+    "or out of usage; neon runs review.neon_command from the user or worktree qq config. "
+    "The result's reviewer field names the one that actually reviewed."
+)
+REVIEWER_LINE = re.compile(r"^>>> Reviewer: (\w+)", re.M)
+
 
 GENERIC_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
     "qq_health": {
@@ -143,7 +156,7 @@ GENERIC_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "project_dir": {"type": "string", "description": "Path to the project directory"},
-                "reviewer": {"type": "string", "enum": ["claude", "codex"], "description": "Which CLI to use for review"},
+                "reviewer": {"type": "string", "enum": list(REVIEWERS), "description": REVIEWER_DESCRIPTION},
                 "base": {"type": "string", "description": "Base branch for diff (default: main)"},
                 "mode": {"type": "string", "enum": ["branch", "commits"], "default": "branch"},
                 "files": {"type": "array", "items": {"type": "string"}, "description": "Specific files to review"},
@@ -163,7 +176,7 @@ GENERIC_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
             "type": "object",
             "properties": {
                 "project_dir": {"type": "string", "description": "Path to the project directory"},
-                "reviewer": {"type": "string", "enum": ["claude", "codex"], "description": "Which CLI to use for review"},
+                "reviewer": {"type": "string", "enum": list(REVIEWERS), "description": REVIEWER_DESCRIPTION},
                 "file": {"type": "string", "description": "Path to the design document to review"},
             },
             "required": ["reviewer", "file"],
@@ -351,30 +364,35 @@ class GenericScriptBridge:
         payload.setdefault("message", "qq policy check completed")
         return payload
 
-    def review_script(self, script_name: str) -> Path:
+    def review_script(self) -> Path:
         # 审查脚本随 workflow-review-scripts 模块装在本文件旁边（host-mcp 依赖它，见 qq_internal_install.py）
-        script = SCRIPT_DIR / script_name
+        script = SCRIPT_DIR / "review.sh"
         if not script.is_file():
             raise BridgeError(
                 "REVIEW_SCRIPT_MISSING",
-                f"{script_name} not found in {SCRIPT_DIR}; rerun install.sh to install the workflow-review-scripts module",
+                f"review.sh not found in {SCRIPT_DIR}; rerun install.sh to install the workflow-review-scripts module",
             )
         return script
 
-    def run_review(self, script: Path, args: list[str], project_dir: Path, reviewer: str) -> dict[str, Any]:
+    def run_review(self, kind: str, reviewer: Any, args: list[str], project_dir: Path) -> dict[str, Any]:
+        if reviewer not in REVIEWERS:
+            raise BridgeError("INVALID_ARGUMENT", f"reviewer must be one of {', '.join(REVIEWERS)}, got {reviewer!r}")
+        script = self.review_script()
         # 经 bash 跑：Windows 上直接执行 .sh 是 WinError 193
-        result = run_command(["bash", str(script), *args], cwd=project_dir, timeout_sec=600)
+        result = run_command(["bash", str(script), kind, reviewer, *args], cwd=project_dir, timeout_sec=600)
         ok = result.returncode == 0
         if ok:
             lines = [line for line in result.stdout.splitlines() if line.strip()]
-            message = lines[0] if lines else f"{script.name} finished with no review output"
+            message = lines[0] if lines else f"{kind} review finished with no review output"
         else:
             lines = [line for line in (result.stderr or result.stdout).splitlines() if line.strip()]
-            message = f"{script.name} exited {result.returncode}" + (f": {lines[-1]}" if lines else "")
+            message = f"{kind} review ({reviewer}) exited {result.returncode}" + (f": {lines[-1]}" if lines else "")
+        ran = REVIEWER_LINE.findall(result.stderr or "")
         return {
             "ok": ok,
             "message": message,
-            "reviewer": reviewer,
+            "reviewer": ran[-1] if ran else reviewer,
+            "requestedReviewer": reviewer,
             "stdout": result.stdout,
             "stderr": result.stderr,
             "exitCode": result.returncode,
@@ -382,8 +400,6 @@ class GenericScriptBridge:
 
     def qq_code_review(self, arguments: dict[str, Any]) -> dict[str, Any]:
         project_dir = resolve_project_dir(self.default_project_dir, arguments.get("project_dir"))
-        reviewer = arguments.get("reviewer", "claude")
-        script = self.review_script("claude-review.sh" if reviewer == "claude" else "code-review.sh")
         cmd_args: list[str] = []
         base = arguments.get("base")
         if base:
@@ -399,16 +415,14 @@ class GenericScriptBridge:
             raise BridgeError("INVALID_ARGUMENT", "qq_code_review specs must be an array of strings")
         for spec in specs:
             cmd_args.extend(["--spec", str(spec)])
-        return self.run_review(script, cmd_args, project_dir, reviewer)
+        return self.run_review("code", arguments.get("reviewer", "claude"), cmd_args, project_dir)
 
     def qq_plan_review(self, arguments: dict[str, Any]) -> dict[str, Any]:
         project_dir = resolve_project_dir(self.default_project_dir, arguments.get("project_dir"))
-        reviewer = arguments.get("reviewer", "claude")
         file_path = arguments.get("file", "")
         if not file_path:
             raise BridgeError("INVALID_ARGUMENT", "qq_plan_review requires the 'file' argument")
-        script = self.review_script("claude-plan-review.sh" if reviewer == "claude" else "plan-review.sh")
-        return self.run_review(script, [file_path], project_dir, reviewer)
+        return self.run_review("plan", arguments.get("reviewer", "claude"), [file_path], project_dir)
 
 
 class CompositeBridge:

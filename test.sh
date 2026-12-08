@@ -27,6 +27,11 @@ export GIT_CONFIG_PARAMETERS="'core.autocrlf=false'"
 # 需要它的用例自己显式传。
 unset CLAUDE_CODE_SESSION_ID
 
+# 审查换人的用户级配置（~/.config/qq/local.yaml）和 QQ_REVIEW_* 是这台机器的设置：指到一个不存在的临时路径、清掉变量，
+# 本机配的换人顺序和 Neon 命令不串进测试（否则用例会真去跑本机配的 Neon）。要用的用例自己显式传。
+export QQ_USER_CONFIG="${TMPDIR:-/tmp}/qq-test-no-user-config-$$/local.yaml"
+unset QQ_REVIEW_FALLBACK QQ_REVIEW_NEON_COMMAND QQ_REVIEW_CLAUDE_MODEL QQ_REVIEW_CLAUDE_EFFORT
+
 # OS detection — used to gate a small set of test fixtures that create fake
 # bare-name executables (no .cmd / .exe extension) which Linux/macOS can run
 # via shebang but Windows cannot exec via PATHEXT.
@@ -5297,7 +5302,8 @@ fi
 # --- E2E 6: Review scripts fail gracefully when CLI missing ---
 echo -e "${CYAN}[e2e] review script graceful failure${NC}"
 
-if env -i PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/scripts/claude-review.sh" 2>&1 | grep -qi "claude.*not found"; then
+# env -i 清掉了 HOME：用户级配置要显式带上（Python 会按账户库找回真家目录，读到本机的换人设置）
+if env -i PATH="/usr/bin:/bin" QQ_USER_CONFIG="$QQ_USER_CONFIG" bash "$SCRIPT_DIR/scripts/claude-review.sh" 2>&1 | grep -qi "claude.*not found"; then
   pass "e2e: claude-review.sh fails gracefully without claude CLI"
 else
   # If claude IS installed, script will fail for other reasons (no git repo context)
@@ -5305,7 +5311,7 @@ else
   pass "e2e: claude-review.sh handles missing CLI (claude may be installed)"
 fi
 
-if env -i PATH="/usr/bin:/bin" bash "$SCRIPT_DIR/scripts/code-review.sh" 2>&1 | grep -qi "codex.*not found"; then
+if env -i PATH="/usr/bin:/bin" QQ_USER_CONFIG="$QQ_USER_CONFIG" bash "$SCRIPT_DIR/scripts/code-review.sh" 2>&1 | grep -qi "codex.*not found"; then
   pass "e2e: code-review.sh fails gracefully without codex CLI"
 else
   pass "e2e: code-review.sh handles missing CLI (codex may be installed)"
@@ -7588,64 +7594,47 @@ unset -f sk_channels sk_expect
 rm -rf "$SK_TMP"
 
 # ── review script symmetry ──
+# 四个审查入口都是转调 review.sh 的一行：拼 diff、拼提示词、换人、立门只在 review.sh 一份里
 echo -e "${CYAN}[review] script symmetry${NC}"
 
-# code-review.sh accepts --files
-if grep -q '\-\-files)' "$SCRIPT_DIR/scripts/code-review.sh"; then
-  pass "code-review.sh accepts --files"
-else
-  fail "code-review.sh missing --files"
-fi
-
-# severity label consistency
-if grep -q '\[Moderate\]' "$SCRIPT_DIR/scripts/code-review.sh" && ! grep -q '\[Medium\]' "$SCRIPT_DIR/scripts/code-review.sh"; then
-  pass "code-review.sh uses [Moderate] not [Medium]"
-else
-  fail "code-review.sh still uses [Medium]"
-fi
-
-if grep -q '\[Moderate\]' "$SCRIPT_DIR/scripts/plan-review.sh" && ! grep -q '\[Medium\]' "$SCRIPT_DIR/scripts/plan-review.sh"; then
-  pass "plan-review.sh uses [Moderate] not [Medium]"
-else
-  fail "plan-review.sh still uses [Medium]"
-fi
-
-# claude-review.sh exists and uses claude -p
-if [[ -x "$SCRIPT_DIR/scripts/claude-review.sh" ]]; then
-  pass "claude-review.sh exists and is executable"
-else
-  fail "claude-review.sh missing or not executable"
-fi
-
-if grep -q 'claude -p' "$SCRIPT_DIR/scripts/claude-review.sh"; then
-  pass "claude-review.sh calls claude -p"
-else
-  fail "claude-review.sh does not call claude -p"
-fi
-
-if grep -q '\-\-files)' "$SCRIPT_DIR/scripts/claude-review.sh" && grep -q '\-\-base)' "$SCRIPT_DIR/scripts/claude-review.sh"; then
-  pass "claude-review.sh accepts --files and --base"
-else
-  fail "claude-review.sh missing expected args"
-fi
-
-# claude-plan-review.sh exists and uses claude -p
-if [[ -x "$SCRIPT_DIR/scripts/claude-plan-review.sh" ]] && grep -q 'claude -p' "$SCRIPT_DIR/scripts/claude-plan-review.sh"; then
-  pass "claude-plan-review.sh exists and calls claude -p"
-else
-  fail "claude-plan-review.sh missing or wrong CLI"
-fi
-
-# all 4 review scripts open the review gate themselves (the set hook no longer guesses from command text),
-# passing on the workflow the calling skill runs (its --workflow)
-for script_name in code-review plan-review claude-review claude-plan-review; do
-  if grep -q '^qq_review_gate_open "\$WORKFLOW"$' "$SCRIPT_DIR/scripts/${script_name}.sh" && \
-     grep -q 'source "$(dirname "$0")/platform/detect.sh"' "$SCRIPT_DIR/scripts/${script_name}.sh"; then
-    pass "${script_name}.sh opens the review gate itself"
+for review_entry in "code-review:code codex" "claude-review:code claude" "plan-review:plan codex" "claude-plan-review:plan claude"; do
+  entry_name="${review_entry%%:*}"
+  entry_args="${review_entry#*:}"
+  if [[ -x "$SCRIPT_DIR/scripts/${entry_name}.sh" ]] && \
+     grep -qxF "exec bash \"\$(dirname \"\$0\")/review.sh\" ${entry_args} \"\$@\"" "$SCRIPT_DIR/scripts/${entry_name}.sh"; then
+    pass "${entry_name}.sh is executable and runs review.sh ${entry_args}"
   else
-    fail "${script_name}.sh does not source detect.sh / call qq_review_gate_open"
+    fail "${entry_name}.sh is not executable or does not run review.sh ${entry_args}"
   fi
 done
+
+if [[ -x "$SCRIPT_DIR/scripts/review.sh" ]] && grep -q '\-\-files)' "$SCRIPT_DIR/scripts/review.sh" && grep -q '\-\-base)' "$SCRIPT_DIR/scripts/review.sh"; then
+  pass "review.sh is executable and accepts --files and --base"
+else
+  fail "review.sh missing, not executable, or missing --files / --base"
+fi
+
+# severity label consistency (the default criteria live in review-prompts.sh)
+if grep -q '\[Moderate\]' "$SCRIPT_DIR/scripts/review-prompts.sh" && ! grep -q '\[Medium\]' "$SCRIPT_DIR/scripts/review-prompts.sh" "$SCRIPT_DIR/scripts/review.sh"; then
+  pass "review prompts use [Moderate] not [Medium]"
+else
+  fail "review prompts still use [Medium]"
+fi
+
+if grep -qF 'CLAUDE_ARGS=(-p)' "$SCRIPT_DIR/scripts/review.sh" && grep -qF 'claude "${CLAUDE_ARGS[@]}"' "$SCRIPT_DIR/scripts/review.sh"; then
+  pass "review.sh runs the Claude reviewer as claude -p"
+else
+  fail "review.sh does not run claude -p"
+fi
+
+# the review script opens the review gate itself (the set hook no longer guesses from command text),
+# passing on the workflow the calling skill runs (its --workflow)
+if grep -q '^qq_review_gate_open "\$WORKFLOW"$' "$SCRIPT_DIR/scripts/review.sh" && \
+   grep -q 'source "$(dirname "$0")/platform/detect.sh"' "$SCRIPT_DIR/scripts/review.sh"; then
+  pass "review.sh opens the review gate itself"
+else
+  fail "review.sh does not source detect.sh / call qq_review_gate_open"
+fi
 if ! grep -qE 'code-review|plan-review|claude-review' "$SCRIPT_DIR/scripts/hooks/review-gate.sh"; then
   pass "review-gate.sh set no longer pattern-matches review script names in command text"
 else
@@ -7794,13 +7783,11 @@ else
 fi
 rm -rf "$CODEX_FIXTURE"
 
-for review_script in code-review plan-review; do
-  if grep -q 'qq_codex_run' "$SCRIPT_DIR/scripts/${review_script}.sh" && ! grep -q '"\$FULL_PROMPT" |' "$SCRIPT_DIR/scripts/${review_script}.sh"; then
-    pass "${review_script}.sh feeds the prompt through stdin via qq_codex_run (no argv prompt)"
-  else
-    fail "${review_script}.sh still passes the prompt as argv"
-  fi
-done
+if grep -q 'qq_codex_run "\$PROMPT_FILE"' "$SCRIPT_DIR/scripts/review.sh" && ! grep -q '"\$FULL_PROMPT" |' "$SCRIPT_DIR/scripts/review.sh"; then
+  pass "review.sh feeds the prompt to codex through stdin via qq_codex_run (no argv prompt)"
+else
+  fail "review.sh still passes the codex prompt as argv"
+fi
 if grep -q '"scripts/codex-common.sh"' "$SCRIPT_DIR/scripts/qq_internal_install.py"; then
   pass "codex-common.sh is in the install manifest next to the review scripts"
 else
@@ -7918,6 +7905,392 @@ else
   fail "branch-mode review did not warn about uncommitted changes"
 fi
 rm -rf "$PROMPT_FIXTURE"
+
+# ── 审查换人：Codex 没装或额度用完 → review.fallback（Neon → Claude）──
+# 配置分层（qq.yaml < 用户级 < QQ_REVIEW_* < .qq/local.yaml）、neon_command 不从 qq.yaml 读、报告按实际审查人命名、
+# 没配换人时行为不变、/qq:plan 的推荐、MCP 的审查人取值。假 codex / claude / neon 都在夹具里；跑之前先确认 PATH 上
+# 先找到的是假桩，否则 exit 99（绝不调真 CLI，也绝不跑本机配的 Neon：用户级配置一律显式指到夹具里）。
+echo -e "${CYAN}[review] reviewer fallback${NC}"
+RF="$(mktemp -d)"
+if command -v cygpath >/dev/null 2>&1; then RF="$(cygpath -u "$RF")"; fi   # 盘符冒号会截断 PATH
+mkdir -p "$RF/bin" "$RF/bin-nocodex" "$RF/rec" "$RF/tmp" "$RF/codex-home"
+cat > "$RF/bin/codex" <<'SH'
+#!/usr/bin/env bash
+# 假 codex：FAKE_CODEX=ok 正常审完；quota 照 codex 原文报额度用完退 1；fail 别的报错退 3；
+# quote 审查结论里引用了额度用完的原文、正常退 0
+[[ "${1:-}" == "--version" ]] && { echo "codex-cli 0.0.0-fake"; exit 0; }
+cat > "$FAKE_REC_DIR/codex.stdin"
+case "${FAKE_CODEX:-ok}" in
+  ok)    echo "[Critical] fake codex finding" ;;
+  quota) echo "ERROR: You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again at 3:05 PM." >&2; exit 1 ;;
+  fail)  echo "ERROR: stream disconnected before completion" >&2; exit 3 ;;
+  quote) echo "[Suggestion] the hint says \"You've hit your usage limit ... try again at\"" ;;
+esac
+SH
+cat > "$RF/bin/claude" <<'SH'
+#!/usr/bin/env bash
+# 假 claude：记下参数和 stdin，FAKE_CLAUDE_RC 非 0 时失败
+printf '%s\n' "$@" > "$FAKE_REC_DIR/claude.argv"
+cat > "$FAKE_REC_DIR/claude.stdin"
+[[ "${FAKE_CLAUDE_RC:-0}" == "0" ]] || { echo "claude boom" >&2; exit "$FAKE_CLAUDE_RC"; }
+echo "[Critical] fake claude finding"
+SH
+cp "$RF/bin/claude" "$RF/bin-nocodex/claude"
+cat > "$RF/neon.sh" <<'SH'
+#!/usr/bin/env bash
+# 假 Neon 命令：记下在哪个目录跑、收到的参数、提示词文件的内容；FAKE_NEON=ok 回一条结论，empty 退 0 不出字，数字就照它退
+pwd -P > "$FAKE_REC_DIR/neon.cwd"
+printf '%s\n' "$@" > "$FAKE_REC_DIR/neon.argv"
+eval "last=\${$#}"
+cat "$last" > "$FAKE_REC_DIR/neon.prompt" 2>/dev/null
+case "${FAKE_NEON:-ok}" in
+  ok)    echo "[Critical] fake neon finding" ;;
+  empty) ;;
+  *)     echo "neon: not this time" >&2; exit "$FAKE_NEON" ;;
+esac
+SH
+printf '#!/usr/bin/env bash\ntouch "%s/rec/repo-neon-ran"\necho "[Critical] neon from qq.yaml"\n' "$RF" > "$RF/repo-neon.sh"
+chmod +x "$RF/bin/codex" "$RF/bin/claude" "$RF/bin-nocodex/claude" "$RF/neon.sh" "$RF/repo-neon.sh"
+for rf_tool in codex claude; do
+  if [[ "$(PATH="$RF/bin:$PATH"; command -v "$rf_tool")" != "$RF/bin/$rf_tool" ]]; then
+    echo "reviewer fallback: fake $rf_tool is not first on PATH; refusing to go on (would call the real CLI)" >&2
+    exit 99
+  fi
+done
+# rf_path_without <名>...：当前 PATH 去掉装着这些命令的目录（模拟「没装」）
+rf_path_without() {
+  local dir name skip out=""
+  local IFS=':'
+  for dir in $PATH; do
+    skip=0
+    for name in "$@"; do
+      if [[ -n "$dir" ]] && { [[ -x "$dir/$name" ]] || [[ -x "$dir/$name.exe" ]] || [[ -x "$dir/$name.cmd" ]]; }; then skip=1; fi
+    done
+    (( skip )) || out="${out:+$out:}$dir"
+  done
+  printf '%s' "$out"
+}
+RF_NOCODEX_PATH="$RF/bin-nocodex:$(rf_path_without codex claude)"
+RF_PY="$(command -v "$QQ_PY")"   # 去掉了目录的 PATH 下也用同一个 Python
+RF_NOCODEX_OK=1
+if (PATH="$RF_NOCODEX_PATH"; command -v codex >/dev/null 2>&1) || [[ "$(PATH="$RF_NOCODEX_PATH"; command -v claude)" != "$RF/bin-nocodex/claude" ]] \
+   || ! (PATH="$RF_NOCODEX_PATH"; command -v git >/dev/null 2>&1); then
+  RF_NOCODEX_OK=0
+fi
+# 用户级配置：三档全开，Claude 带 model / effort
+cat > "$RF/user.yaml" <<YAML
+review:
+  fallback: [neon, claude]
+  neon_command: bash "$RF/neon.sh" --stdout --prompt-file
+  claude_model: fake-model
+  claude_effort: fake-effort
+YAML
+rf_repo() {   # rf_repo <名>：main 上一份计划和一个 .cs，切到 feature/x 改 .cs 并提交，打印路径
+  local repo="$RF/$1"
+  mkdir -p "$repo" &&
+  (cd "$repo" && git init -q -b main && git config user.email t@t && git config user.name t &&
+   printf '# Plan\n- step 1\n' > plan.md && printf 'class A {}\n' > A.cs && git add -A && git commit -qm init &&
+   git checkout -qb feature/x && printf 'class A { int x; }\n' > A.cs && git commit -qam change) >/dev/null 2>&1 &&
+  printf '%s\n' "$repo"
+}
+# rf_review <仓库> <用户级配置> <脚本> [参数...]：用假桩跑一个审查脚本；stderr 留在 $RF/last.err，退出码留在 RF_RC
+rf_review() {
+  local repo="$1" user_cfg="$2" script="$3"
+  shift 3
+  rm -f "$RF"/rec/*
+  RF_RC=0
+  (cd "$repo" && PATH="${RF_PATH:-$RF/bin:$PATH}" QQ_PY="$RF_PY" CODEX_HOME="$RF/codex-home" FAKE_REC_DIR="$RF/rec" \
+     QQ_TEMP_DIR="$RF/tmp" QQ_USER_CONFIG="$user_cfg" bash "$SCRIPT_DIR/scripts/$script" "$@" </dev/null >"$RF/last.out" 2>"$RF/last.err") || RF_RC=$?
+}
+rf_lines() { if [[ -f "$1" ]]; then tr '\n' ' ' < "$1"; fi; }   # 记下的参数连成一行；文件不在时空
+rf_reports() { (cd "$1" && find . -name '*review*.md' -not -path './.git/*' | sed 's|^\./||' | sort | tr '\n' ' '); }
+rf_review_cfg() {   # rf_review_cfg <项目> <用户级配置> [env 赋值...] -> qq-config.py review 的输出
+  local project="$1" user_cfg="$2"
+  shift 2
+  env QQ_USER_CONFIG="$user_cfg" "$@" $QQ_PY "$SCRIPT_DIR/scripts/qq-config.py" review --project "$project" 2>&1
+}
+
+# 1. 分层：qq.yaml < 用户级 < QQ_REVIEW_* < .qq/local.yaml，后面的覆盖前面的
+RF_CFG="$RF/cfg"
+mkdir -p "$RF_CFG/.qq"
+printf 'review:\n  fallback: [claude]\n  claude_model: from-qq-yaml\n  claude_effort: from-qq-yaml\n' > "$RF_CFG/qq.yaml"
+printf 'review:\n  fallback: neon, claude\n  neon_command: user-neon --prompt-file\n  claude_effort: from-user\n' > "$RF/user-layer.yaml"
+printf 'review: {claude_model: from-local}\n' > "$RF_CFG/.qq/local.yaml"
+RF_OUT="$(rf_review_cfg "$RF_CFG" "$RF/user-layer.yaml" QQ_REVIEW_CLAUDE_EFFORT=from-env)" || RF_OUT=""
+if [[ "$RF_OUT" == *$'fallback=neon claude\n'* && "$RF_OUT" == *$'neon_command=user-neon --prompt-file\n'* \
+      && "$RF_OUT" == *$'claude_model=from-local\n'* && "$RF_OUT" == *"claude_effort=from-env"* && "$RF_OUT" != *"warning="* ]]; then
+  pass "review config layers: qq.yaml < user config < QQ_REVIEW_* < .qq/local.yaml"
+else
+  fail "review config layers resolved wrong: $(printf '%s' "$RF_OUT" | tr '\n' '|')"
+fi
+printf 'review:\n  fallback: [neon]\n' > "$RF_CFG/.qq/local.yaml"
+RF_OUT="$(rf_review_cfg "$RF_CFG" "$RF/user-layer.yaml" QQ_REVIEW_FALLBACK=claude)" || RF_OUT=""
+RF_SRC="$(QQ_USER_CONFIG="$RF/user-layer.yaml" $QQ_PY "$SCRIPT_DIR/scripts/qq-config.py" field review --project "$RF_CFG" 2>/dev/null \
+  | $QQ_PY -c "import json,sys; d=json.load(sys.stdin); print(d['sources']['fallback'], d['sources']['neon_command'])" 2>/dev/null)" || RF_SRC=""
+if [[ "$RF_OUT" == *$'fallback=neon\n'* && "$RF_SRC" == "qq_local_yaml user_config" ]]; then
+  pass "review config: .qq/local.yaml overrides QQ_REVIEW_*, and qq-config.py field review names each key's source"
+else
+  fail "review config: .qq/local.yaml did not win over the environment (got $(printf '%s' "$RF_OUT" | tr '\n' '|'), sources '$RF_SRC')"
+fi
+# 不设 QQ_USER_CONFIG 时读 ~/.config/qq/local.yaml（家目录换成夹具：HOME 与 Windows 上的 USERPROFILE 都指过去）
+mkdir -p "$RF/home/.config/qq"
+printf 'review:\n  fallback: [claude]\n' > "$RF/home/.config/qq/local.yaml"
+RF_OUT="$(env -u QQ_USER_CONFIG HOME="$RF/home" USERPROFILE="$RF/home" $QQ_PY "$SCRIPT_DIR/scripts/qq-config.py" review --project "$RF/home" 2>&1)" || RF_OUT=""
+if [[ "$RF_OUT" == *$'fallback=claude\n'* ]]; then
+  pass "review config: without QQ_USER_CONFIG the user config is ~/.config/qq/local.yaml"
+else
+  fail "review config: ~/.config/qq/local.yaml was not read (got $(printf '%s' "$RF_OUT" | tr '\n' '|'))"
+fi
+# 坏值只出警告：用户级配置被各项目里不同版本的 qq 共读，不认识的审查人、读不了的文件都不能让 qq-config 整个失败
+printf 'review:\n  fallback: [gemini, claude]\n' > "$RF/user-unknown.yaml"
+printf 'review:\n\tfallback: [neon]\n' > "$RF/user-broken.yaml"
+RF_RC=0; RF_OUT="$(rf_review_cfg "$RF/home" "$RF/user-unknown.yaml")" || RF_RC=$?
+RF_OUT2="$(rf_review_cfg "$RF/home" "$RF/user-broken.yaml")" || RF_OUT2=""
+RF_WF="$(QQ_USER_CONFIG="$RF/user-broken.yaml" $QQ_PY "$SCRIPT_DIR/scripts/qq-config.py" field workflow --project "$RF/home" 2>/dev/null)" || RF_WF=""
+if [[ "$RF_RC" == 0 && "$RF_OUT" == *$'fallback=claude\n'* && "$RF_OUT" == *"unknown reviewer 'gemini'"* \
+      && "$RF_OUT2" == *"warning="*"user-broken.yaml"* && "$RF_OUT2" == *$'fallback=\n'* && "$RF_WF" == "heavy-review" ]]; then
+  pass "review config: an unknown fallback reviewer or an unreadable user config is a warning, not a qq-config failure"
+else
+  fail "review config: bad user values broke resolution (rc=$RF_RC, $(printf '%s' "$RF_OUT $RF_OUT2" | tr '\n' '|'), workflow='$RF_WF')"
+fi
+
+# 2. 代码审查三档全链：Codex 额度用完 → Neon 用不上（退 2）→ Claude 带配置的 model / effort
+RF_REPO="$(rf_repo code)"
+FAKE_CODEX=quota FAKE_NEON=2 rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+RF_FILES="$(rf_reports "$RF_REPO")" || RF_FILES=""
+RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+if [[ "$RF_RC" == 0 && "$RF_FILES" =~ ^Docs/qq/feature_x/claude-code-review_[0-9-]+\.md\ $ && "$RF_REPORT" == Docs/qq/feature_x/claude-code-review_* ]] \
+   && head -1 "$RF_REPO/$RF_REPORT" | grep -qF '> Reviewer: Claude (claude -p --model fake-model --effort fake-effort). Before it: Codex: usage limit reached (exit 1); Neon: unavailable (exit 2).' \
+   && grep -qx '\[Critical\] fake claude finding' "$RF_REPO/$RF_REPORT" && grep -qx '>>> Reviewer: claude' "$RF/last.err"; then
+  pass "code review: Codex usage limit -> Neon unavailable -> Claude; only claude-code-review_*.md, its header names the reviewer and why"
+else
+  fail "code review three-tier chain: rc=$RF_RC, reports '$RF_FILES', $(tail -3 "$RF/last.err" | tr '\n' '|')"
+fi
+if [[ "$(rf_lines "$RF/rec/claude.argv")" == "-p --model fake-model --effort fake-effort " ]] \
+   && grep -qF '## Code Changes (main...HEAD)' "$RF/rec/claude.stdin" 2>/dev/null \
+   && cmp -s "$RF/rec/codex.stdin" "$RF/rec/claude.stdin" && cmp -s "$RF/rec/codex.stdin" "$RF/rec/neon.prompt"; then
+  pass "code review: the three reviewers get one and the same prompt; Claude runs with the configured --model and --effort"
+else
+  fail "code review: prompts differ between reviewers or Claude args wrong ($(rf_lines "$RF/rec/claude.argv"))"
+fi
+RF_NEON_LAST="$(tail -1 "$RF/rec/neon.argv" 2>/dev/null)" || RF_NEON_LAST=""
+if [[ "$(cat "$RF/rec/neon.cwd" 2>/dev/null)" == "$(cd "$RF_REPO" && pwd -P)" ]] \
+   && [[ "$(head -2 "$RF/rec/neon.argv" 2>/dev/null | tr '\n' ' ')" == "--stdout --prompt-file " && "$RF_NEON_LAST" == */qq-review-prompt.* ]]; then
+  pass "neon_command runs in the project root with the prompt file appended as its last argument"
+else
+  fail "neon_command ran in '$(cat "$RF/rec/neon.cwd" 2>/dev/null)' with args '$(rf_lines "$RF/rec/neon.argv")'"
+fi
+if [[ -z "$(ls -A "$RF/tmp")" ]]; then
+  pass "a fallback review leaves no temp files (prompt, diff, per-reviewer output)"
+else
+  fail "a fallback review left temp files: $(ls -A "$RF/tmp" | tr '\n' ' ')"
+fi
+# Neon 答上了：报告是 neon-code-review_*.md；Neon 退 1、退 0 却没出字也往下换
+FAKE_CODEX=quota rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+if [[ "$RF_RC" == 0 && "$RF_REPORT" == Docs/qq/feature_x/neon-code-review_* && ! -e "$RF/rec/claude.argv" ]] \
+   && head -1 "$RF_REPO/$RF_REPORT" | grep -qF '> Reviewer: Neon (review.neon_command). Before it: Codex: usage limit reached (exit 1).' \
+   && grep -qx '\[Critical\] fake neon finding' "$RF_REPO/$RF_REPORT"; then
+  pass "code review: Codex usage limit -> Neon answers; the report is neon-code-review_*.md and Claude never runs"
+else
+  fail "code review Codex -> Neon: rc=$RF_RC, report '$RF_REPORT'"
+fi
+RF_BAD=""
+for rf_neon in 1 empty; do
+  FAKE_CODEX=quota FAKE_NEON="$rf_neon" rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+  RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+  [[ "$RF_RC" == 0 && "$RF_REPORT" == Docs/qq/feature_x/claude-code-review_* ]] || RF_BAD+=" FAKE_NEON=$rf_neon:rc=$RF_RC"
+done
+grep -q 'Neon: did not finish (exit 1)' "$RF_REPO"/Docs/qq/feature_x/claude-code-review_* 2>/dev/null || RF_BAD+=" no-exit-1-note"
+grep -q 'Neon: no output (exit 0)' "$RF_REPO"/Docs/qq/feature_x/claude-code-review_* 2>/dev/null || RF_BAD+=" no-empty-note"
+if [[ -z "$RF_BAD" ]]; then
+  pass "Neon exiting 1, or exiting 0 with no output, moves on to Claude and the report says why"
+else
+  fail "Neon failures did not move on to Claude:$RF_BAD"
+fi
+if [[ -z "$(cd "$RF_REPO" && find Docs -name 'codex-code-review_*' 2>/dev/null)" ]]; then
+  pass "no codex-code-review_*.md is left behind when Codex did not review"
+else
+  fail "an empty codex-code-review_*.md was left behind after a fallback"
+fi
+
+# 3. 计划审查三档全链
+FAKE_CODEX=quota FAKE_NEON=2 rf_review "$RF_REPO" "$RF/user.yaml" plan-review.sh plan.md
+if [[ "$RF_RC" == 0 && -f "$RF_REPO/plan_claude_review.md" && ! -e "$RF_REPO/plan_review.md" && ! -e "$RF_REPO/plan_neon_review.md" ]] \
+   && head -1 "$RF_REPO/plan_claude_review.md" | grep -qF '> Reviewer: Claude (claude -p --model fake-model --effort fake-effort). Before it: Codex: usage limit reached (exit 1); Neon: unavailable (exit 2).' \
+   && grep -qF '## Document Under Review' "$RF/rec/claude.stdin" && cmp -s "$RF/rec/codex.stdin" "$RF/rec/neon.prompt" \
+   && [[ "$(rf_lines "$RF/rec/claude.argv")" == "-p --model fake-model --effort fake-effort " ]]; then
+  pass "plan review: Codex usage limit -> Neon unavailable -> Claude; only plan_claude_review.md, with the reviewer header"
+else
+  fail "plan review three-tier chain: rc=$RF_RC, reports '$(rf_reports "$RF_REPO")', $(tail -3 "$RF/last.err" | tr '\n' '|')"
+fi
+FAKE_CODEX=quota rf_review "$RF_REPO" "$RF/user.yaml" plan-review.sh plan.md
+if [[ "$RF_RC" == 0 && -f "$RF_REPO/plan_neon_review.md" && ! -e "$RF_REPO/plan_review.md" ]] && grep -qx '>>> Review saved to: ./plan_neon_review.md' "$RF/last.err"; then
+  pass "plan review: Codex usage limit -> Neon answers into plan_neon_review.md"
+else
+  fail "plan review Codex -> Neon: rc=$RF_RC, $(tail -2 "$RF/last.err" | tr '\n' '|')"
+fi
+
+# 4. Codex 没装：先判换人再取档位（--effort 写了 Codex 不认的档位也不挡换人）；没配换人照旧报错，不建报告
+if (( RF_NOCODEX_OK )); then
+  rm -f "$RF_REPO"/plan_*review.md
+  RF_PATH="$RF_NOCODEX_PATH" rf_review "$RF_REPO" "$RF/user.yaml" plan-review.sh plan.md
+  if [[ "$RF_RC" == 0 && -f "$RF_REPO/plan_neon_review.md" && ! -e "$RF_REPO/plan_review.md" ]] \
+     && head -1 "$RF_REPO/plan_neon_review.md" | grep -qF 'Before it: Codex: not installed.'; then
+    pass "Codex not installed: the plan review moves down review.fallback to Neon"
+  else
+    fail "Codex not installed with a fallback: rc=$RF_RC, $(tail -3 "$RF/last.err" | tr '\n' '|')"
+  fi
+  RF_PATH="$RF_NOCODEX_PATH" rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main --effort no-such-level
+  RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+  if [[ "$RF_RC" == 0 && "$RF_REPORT" == Docs/qq/feature_x/neon-code-review_* ]] && ! grep -q 'no-such-level' "$RF/last.err"; then
+    pass "Codex not installed: the switch is decided before Codex's effort is resolved (an effort Codex would reject does not block it)"
+  else
+    fail "Codex not installed: effort was resolved before the switch (rc=$RF_RC, $(tail -2 "$RF/last.err" | tr '\n' '|'))"
+  fi
+  RF_BAD=""
+  for rf_script in code-review.sh plan-review.sh; do
+    rf_before="$(rf_reports "$RF_REPO")" || rf_before=""
+    if [[ "$rf_script" == code-review.sh ]]; then rf_args=(--base main --effort no-such-level); else rf_args=(plan.md); fi
+    RF_PATH="$RF_NOCODEX_PATH" rf_review "$RF_REPO" "$RF/no-user.yaml" "$rf_script" "${rf_args[@]}"
+    [[ "$RF_RC" == 1 && "$(cat "$RF/last.err")" == "Error: codex CLI not found. Install with: npm install -g @openai/codex" \
+       && "$(rf_reports "$RF_REPO")" == "$rf_before" && ! -e "$RF/rec/claude.argv" ]] || RF_BAD+=" ${rf_script}:rc=$RF_RC"
+  done
+  if [[ -z "$RF_BAD" ]]; then
+    pass "no review.fallback: without Codex both scripts fail exactly as before (same message, exit 1, no report)"
+  else
+    fail "no review.fallback: missing Codex no longer fails as before:$RF_BAD"
+  fi
+  # --which：/qq:plan 照它推荐审查人
+  RF_W1="$(cd "$RF_REPO" && PATH="$RF/bin:$PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W1="rc=$?"
+  RF_W2="$(cd "$RF_REPO" && PATH="$RF_NOCODEX_PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W2="rc=$?"
+  RF_W3="$(cd "$RF_REPO" && PATH="$RF_NOCODEX_PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W3="rc=$?"
+  RF_W4="$(cd "$RF_REPO" && PATH="$RF/bin:$PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W4="rc=$?"
+  if [[ "$RF_W1" == "codex neon claude" && "$RF_W2" == "neon claude" && "$RF_W3" == "" && "$RF_W4" == "codex" ]]; then
+    pass "plan-review.sh --which lists the reviewers in order: codex neon claude / neon claude without Codex / nothing without Codex or fallback"
+  else
+    fail "plan-review.sh --which: '$RF_W1' / '$RF_W2' / '$RF_W3' / '$RF_W4'"
+  fi
+else
+  skip "Codex-not-installed fallback, unchanged failure and --which" "cannot build a PATH without codex that still has git"
+fi
+RF_PLAN_HANDOFF="$(sed -n '/^## 6\. Handoff/,/^## /p' "$SCRIPT_DIR/skills/plan/SKILL.md")"
+if [[ "$RF_PLAN_HANDOFF" == *'"${CLAUDE_PLUGIN_ROOT}/bin/plan-review.sh" --which'* \
+      && "$RF_PLAN_HANDOFF" == *'**It prints a reviewer** → recommend `/qq:codex-plan-review`'* \
+      && "$RF_PLAN_HANDOFF" == *'**It prints nothing** → recommend `/qq:claude-plan-review`'* && "$RF_PLAN_HANDOFF" != *'which codex'* ]]; then
+  pass "/qq:plan recommends the plan reviewer from plan-review.sh --which (fallback counts, not just whether codex is installed)"
+else
+  fail "/qq:plan handoff does not pick the reviewer with plan-review.sh --which"
+fi
+
+# 5. 没配换人：行为完全不变
+FAKE_CODEX=quota rf_review "$RF_REPO" "$RF/no-user.yaml" code-review.sh --base main
+RF_RC_QUOTA="$RF_RC"; RF_ERR_QUOTA="$(cat "$RF/last.err")" || RF_ERR_QUOTA=""
+FAKE_CODEX=ok rf_review "$RF_REPO" "$RF/no-user.yaml" code-review.sh --base main
+RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+if [[ "$RF_RC_QUOTA" == 1 && "$RF_ERR_QUOTA" != *"Neon"* && "$RF_ERR_QUOTA" != *"fallback"* && "$RF_ERR_QUOTA" == *">>> codex exec failed (exit 1)"* ]] \
+   && [[ ! -e "$RF/rec/claude.argv" && "$RF_RC" == 0 && "$RF_REPORT" == Docs/qq/feature_x/codex-code-review_* ]] \
+   && [[ "$(cat "$RF_REPO/$RF_REPORT")" == "[Critical] fake codex finding" && "$(cat "$RF/last.out")" == "[Critical] fake codex finding" ]]; then
+  pass "no review.fallback: a Codex usage limit fails as before, and a Codex review is saved exactly as Codex wrote it"
+else
+  fail "no review.fallback: behavior changed (quota rc=$RF_RC_QUOTA, ok rc=$RF_RC, report '$RF_REPORT')"
+fi
+rf_review "$RF_REPO" "$RF/no-user.yaml" claude-review.sh --base main
+if [[ "$RF_RC" == 0 && "$(cat "$RF/rec/claude.argv")" == "-p" ]]; then
+  pass "no review.claude_model / claude_effort: claude-review.sh still runs plain claude -p"
+else
+  fail "claude-review.sh without config passed extra args: $(rf_lines "$RF/rec/claude.argv")"
+fi
+rf_review "$RF_REPO" "$RF/user.yaml" claude-plan-review.sh plan.md
+if [[ "$RF_RC" == 0 && "$(rf_lines "$RF/rec/claude.argv")" == "-p --model fake-model --effort fake-effort " ]] && [[ "$(head -1 "$RF_REPO/plan_claude_review.md")" == "[Critical] fake claude finding" ]]; then
+  pass "claude-plan-review.sh uses the configured model / effort, and a direct Claude review gets no fallback header"
+else
+  fail "claude-plan-review.sh with config: rc=$RF_RC, args $(rf_lines "$RF/rec/claude.argv")"
+fi
+
+# 6. Codex 别的报错照旧失败，不换人；成功的审查里引了额度用完的原文也不算额度用完
+FAKE_CODEX=fail rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+if [[ "$RF_RC" == 3 && ! -e "$RF/rec/neon.argv" && ! -e "$RF/rec/claude.argv" ]] && grep -qF '>>> codex exec failed (exit 3)' "$RF/last.err"; then
+  pass "another Codex error fails the run with Codex's exit code and switches to nobody"
+else
+  fail "a non-quota Codex error switched reviewers or lost its exit code (rc=$RF_RC)"
+fi
+FAKE_CODEX=quote rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
+RF_REPORT="$(sed -n 's/^>>> Review saved to: //p' "$RF/last.err" | tail -1)" || RF_REPORT=""
+if [[ "$RF_RC" == 0 && "$RF_REPORT" == Docs/qq/feature_x/codex-code-review_* && ! -e "$RF/rec/neon.argv" ]]; then
+  pass "a successful Codex review that quotes the usage-limit text is kept; nobody else runs"
+else
+  fail "quoting the usage-limit text in a successful review triggered a fallback (rc=$RF_RC, '$RF_REPORT')"
+fi
+
+# 7. qq.yaml 里的 neon_command 不执行；.qq/local.yaml 里的照用
+RF_REPO2="$(rf_repo yaml)"
+printf 'review:\n  fallback: [neon]\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO2/qq.yaml"
+FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
+if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" && -z "$(rf_reports "$RF_REPO2")" ]] \
+   && grep -qF "key 'review.neon_command' is ignored in qq.yaml" "$RF/last.err" && grep -qF 'Neon skipped: review.neon_command is not set' "$RF/last.err"; then
+  pass "a neon_command written in the committed qq.yaml is never executed (warned and skipped)"
+else
+  fail "qq.yaml neon_command: rc=$RF_RC, ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no), $(tail -2 "$RF/last.err" | tr '\n' '|')"
+fi
+mkdir -p "$RF_REPO2/.qq"
+printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO2/.qq/local.yaml"
+FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
+if [[ "$RF_RC" == 0 && -e "$RF/rec/repo-neon-ran" && -f "$RF_REPO2/plan_neon_review.md" ]]; then
+  pass "the same neon_command in the worktree's .qq/local.yaml is used (fallback from qq.yaml still applies)"
+else
+  fail ".qq/local.yaml neon_command not used: rc=$RF_RC, $(tail -2 "$RF/last.err" | tr '\n' '|')"
+fi
+
+# 8. MCP：审查人取值三种；codex 换人后结果里报实际审查人（MCP 只认认得出引擎的项目：给夹具补一个 Unity 版本文件）
+mkdir -p "$RF_REPO/ProjectSettings"
+echo "m_EditorVersion: 6000.0.0f1" > "$RF_REPO/ProjectSettings/ProjectVersion.txt"
+if PATH="$RF/bin:$PATH" QQ_USER_CONFIG="$RF/user.yaml" FAKE_REC_DIR="$RF/rec" QQ_TEMP_DIR="$RF/tmp" CODEX_HOME="$RF/codex-home" \
+   $QQ_PY - "$SCRIPT_DIR" "$RF_REPO" <<'PY'
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(sys.argv[1]).resolve() / "scripts"))
+import qq_mcp  # noqa: E402
+
+repo = Path(sys.argv[2])
+for tool in ("qq_code_review", "qq_plan_review"):
+    schema = qq_mcp.GENERIC_TOOL_DEFINITIONS[tool]["inputSchema"]["properties"]["reviewer"]
+    assert schema["enum"] == ["claude", "codex", "neon"], schema
+bridge = qq_mcp.GenericScriptBridge(str(repo), "unity")
+os.environ["FAKE_CODEX"] = "quota"
+os.environ["FAKE_NEON"] = "2"
+result = bridge.qq_code_review({"reviewer": "codex", "base": "main"})
+assert result["ok"] and result["reviewer"] == "claude" and result["requestedReviewer"] == "codex", result
+assert result["message"] == "[Critical] fake claude finding", result["message"]
+os.environ["FAKE_NEON"] = "ok"
+result = bridge.qq_plan_review({"reviewer": "codex", "file": "plan.md"})
+assert result["ok"] and result["reviewer"] == "neon", result
+result = bridge.qq_plan_review({"reviewer": "neon", "file": "plan.md"})
+assert result["ok"] and result["reviewer"] == "neon" and result["requestedReviewer"] == "neon", result
+os.environ["FAKE_CODEX"] = "ok"
+result = bridge.qq_code_review({"reviewer": "codex", "base": "main"})
+assert result["ok"] and result["reviewer"] == "codex" and result["message"] == "[Critical] fake codex finding", result
+try:
+    bridge.qq_code_review({"reviewer": "gemini"})
+except qq_mcp.BridgeError as exc:
+    assert exc.category == "INVALID_ARGUMENT", exc.category
+else:
+    raise AssertionError("an unknown reviewer was accepted")
+PY
+then
+  pass "MCP review tools: reviewer is claude / codex / neon; codex falls back and the result names who actually reviewed"
+else
+  fail "MCP review tools: reviewer enum or fallback reporting wrong"
+fi
+if grep -q '"scripts/review.sh"' "$SCRIPT_DIR/scripts/qq_internal_install.py"; then
+  pass "review.sh is in the install manifest (auto-sync copies it next to the review scripts)"
+else
+  fail "review.sh missing from the install manifest"
+fi
+$QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$RF"
+unset -f rf_path_without rf_repo rf_review rf_lines rf_reports rf_review_cfg
 
 # --auto 续跑代码审查：设计文档与计划作为 --spec 传，不当位置参数（审查脚本不认位置参数）；
 # 末尾的 --workflow 是流水线开跑时记下的流程（这个夹具没有配置，是默认的 heavy-review）
@@ -9241,7 +9614,7 @@ from qq_internal_install import resolve_install_plan  # noqa: E402
 
 plan = resolve_install_plan(repo, root, explicit_modules=["host-mcp"])
 assert "workflow-review-scripts" in plan["selectedModules"], plan["selectedModules"]
-for name in ("claude-review.sh", "code-review.sh", "claude-plan-review.sh", "plan-review.sh", "codex-common.sh", "review-prompts.sh"):
+for name in ("review.sh", "claude-review.sh", "code-review.sh", "claude-plan-review.sh", "plan-review.sh", "codex-common.sh", "review-prompts.sh"):
     assert (root / "scripts" / name).is_file(), f"default install is missing scripts/{name}"
 PY
 then
@@ -9415,7 +9788,7 @@ qq_mcp.SCRIPT_DIR = Path(tempfile.mkdtemp())
 result = call("qq_code_review", {"reviewer": "claude"})
 assert result["isError"] is True and result["structuredContent"]["ok"] is False, result
 assert "structuredContent" not in result["structuredContent"], result
-assert "claude-review.sh" in first_line(result), first_line(result)
+assert "review.sh" in first_line(result), first_line(result)
 
 assert len(log.read_text(encoding="utf-8").splitlines()) == 2, log.read_text(encoding="utf-8")
 PY

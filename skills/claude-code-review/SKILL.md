@@ -52,7 +52,7 @@ Run in the background (Bash tool, `run_in_background: true`):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/bin/claude-review.sh $ARGUMENTS
 ```
-The script calls `claude -p` and writes results to stdout and `Docs/qq/<branch-name>/claude-code-review_<timestamp>.md`. It always adds a test-quality section (and a spec-conformance section with `--spec`), even with a custom `--prompt`; don't repeat them in your round-2 prompt. A review takes 2-5 minutes and you are notified when it finishes.
+The script calls `claude -p` (with `--model` / `--effort` when `review.claude_model` / `review.claude_effort` are set in the qq config) and writes results to stdout and `Docs/qq/<branch-name>/claude-code-review_<timestamp>.md`. It always adds a test-quality section (and a spec-conformance section with `--spec`), even with a custom `--prompt`; don't repeat them in your round-2 prompt. A review takes 2-5 minutes and you are notified when it finishes.
 
 **From round 2 onward:** If round 1 ran with a custom `--prompt`, round 2's keeps it and replays round 1's Criticals: [`shared/large-work.md`](../../shared/large-work.md) §Round 2. If the previous round had findings deemed over-engineered, append `--prompt` to the round-2 arguments (see Spec Check):
 ```bash

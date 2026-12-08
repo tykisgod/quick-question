@@ -1,17 +1,93 @@
 #!/usr/bin/env bash
-# review-prompts.sh — Prompt sections shared by the four review scripts.
+# review-prompts.sh — The review prompt text, for review.sh (every reviewer gets the same prompt).
 # Source this file; it defines functions only. Each function prints one prompt section to stdout.
 #
-#   qq_review_provenance_section        -> plan-review.sh / claude-plan-review.sh
-#   qq_review_test_quality_section      -> code-review.sh / claude-review.sh
-#   qq_review_spec_section <path>...    -> code-review.sh / claude-review.sh, only with --spec
+#   qq_review_code_criteria             -> code review: default criteria (replaced by --prompt)
+#   qq_review_plan_criteria             -> plan review: default criteria (replaced by the custom prompt argument)
+#   qq_review_code_context              -> code review: project context and the Unity checklist
+#   qq_review_provenance_section        -> plan review
+#   qq_review_test_quality_section      -> code review
+#   qq_review_spec_section <path>...    -> code review, only with --spec
 #
-# 这几段永远附在审查提示后面，不放进可被 --prompt / 第二个参数整段替换的默认标准里：
+# 默认标准之外的几段永远附在审查提示后面，不放进可被 --prompt / 第二个参数整段替换的默认标准里：
 # 第二轮起各技能会传自定义提示（「按第一轮同样的标准…」），默认标准里的条目会被一并换掉。
 #
 # 出处检查只管三类（保护、额外加的限制、砍范围），而且只认用户本人的话：
 # 「作者自拍」、agent 自己记的决策日志、没引用户原话的旧文档都不算——否则标一句就能过审，等于没管。
 # 其余普通规则、数值、技术选择一律不查，免得文档到处是出处标签。三类的定义见 shared/user-decisions.md。
+
+qq_review_code_criteria() {
+  cat <<'EOF'
+Review the following code changes.
+
+Review criteria:
+1. Bugs: Logic errors, off-by-one, null derefs, race conditions
+2. Architecture: Dependency violations, coupling issues, layering breaks
+3. Performance: O(N^2) in hot paths, unnecessary allocations, missing cleanup
+4. Security: Injection, XSS, unsafe deserialization (if applicable)
+5. Style: Violations of project coding standards (see below)
+
+Classify each finding by severity: [Critical] [Moderate] [Suggestion]
+For each finding, cite the specific file and line range.
+For anything you're unsure about, mark it [Uncertain] — do NOT guess.
+Be concise. Only output review findings.
+EOF
+}
+
+qq_review_plan_criteria() {
+  cat <<'EOF'
+Review the following design document / implementation plan.
+
+Review criteria:
+1. Architecture: Is the design clean, well-decoupled, and maintainable?
+2. Correctness: Are there logical flaws, contradictions, or missing edge cases?
+3. Completeness: Are there missing call sites, migration steps, or integration points?
+4. Feasibility: Can this be implemented as described without hidden blockers?
+
+Classify each finding by severity: [Critical] [Moderate] [Suggestion]
+For anything you're unsure about, mark it [Uncertain] — do NOT guess.
+Be concise. Only output review findings, nothing else.
+EOF
+}
+
+qq_review_code_context() {
+  cat <<'EOF'
+## Project Context
+
+Read the CLAUDE.md file at the project root for coding standards.
+Read the AGENTS.md file at the project root for architecture rules (if it exists).
+
+## Unity Best-Practice Checklist (18 rules — check every one)
+
+Anti-Patterns:
+1. [High] FindObjectOfType in runtime code — use Registry/Manager (Editor code exempt)
+2. [Moderate] Untyped object[] message parameters — use strongly-typed interfaces
+3. [High] Accessing shared data in Awake/Start — use lifecycle ready callbacks
+4. [High] Caching read-only interface then mutating through it
+5. [Moderate] SendMessage/BroadcastMessage — use C# events or interfaces
+6. [Notice] Unsolicited UI code changes
+
+Performance:
+7. [High] GetComponent in Update/FixedUpdate/LateUpdate — cache in Awake/Start
+8. [High] Per-frame heap allocations (new List, string concat, LINQ, closures in Update)
+9. [High] Coroutines started without cleanup in OnDisable
+10. [Moderate] gameObject.tag == string comparison — use CompareTag()
+
+Runtime Safety:
+11. [High] Event subscription without matching unsubscription
+12. [Moderate] Missing [RequireComponent] for GetComponent dependencies
+
+Architecture:
+13. Circular dependency risk (check using directives)
+14. Missing .asmdef references
+15. [Moderate] Incorrect namespace conventions
+16. [Moderate] Public fields instead of [SerializeField] private
+
+Code Quality:
+17. Excessive null checks (project style: minimal, trust contracts)
+18. Missing documentation comments on public classes
+EOF
+}
 
 qq_review_provenance_section() {
   # 三类的定义与 shared/user-decisions.md 一致（test.sh 核对：保护、额外限制逐字相同，砍范围以它为前缀，spec 段带上同一句豁免）：审查进程未必读得到插件目录，所以这里内联一份

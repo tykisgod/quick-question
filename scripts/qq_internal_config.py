@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
@@ -47,6 +49,23 @@ TRUST_LEVELS: dict[str, dict[str, Any]] = {
 # 收尾由没参与干活的 agent 对清单要证据；审查门关掉。
 DEFAULT_WORKFLOW = "heavy-review"
 WORKFLOWS = ("heavy-review", "prototype-loop")
+
+
+# 审查换人（review 段）：/qq:codex-* 的审查在 Codex 没装、或额度用完时，按 review.fallback 依次换到 Neon、Claude。
+# 分层（后面的覆盖前面的）：qq.yaml < 用户级配置（QQ_USER_CONFIG，默认 ~/.config/qq/local.yaml；一台机器配一次，
+# 所有项目和工作区都生效）< 环境变量 QQ_REVIEW_* < .qq/local.yaml。
+# neon_command 是一条会被执行的本地命令：进仓库的 qq.yaml 里写的一律不认（谁都能往仓库里提交），
+# 只认用户级配置、.qq/local.yaml 和环境变量。
+# 这一段的坏值只出警告、跳过那一层，不抛 ConfigError：用户级配置被这台机器上每个项目里装的 qq（版本各不相同）共读，
+# 新版本加的键或审查人到了旧版本那里报错，会让旧项目的 qq-config 整个失效。
+REVIEW_FALLBACK_REVIEWERS = ("neon", "claude")
+REVIEW_TEXT_KEYS = ("neon_command", "claude_model", "claude_effort")
+REVIEW_ENV_VARS = {
+    "fallback": "QQ_REVIEW_FALLBACK",
+    "neon_command": "QQ_REVIEW_NEON_COMMAND",
+    "claude_model": "QQ_REVIEW_CLAUDE_MODEL",
+    "claude_effort": "QQ_REVIEW_CLAUDE_EFFORT",
+}
 
 
 WORK_MODE_PROFILES: dict[str, dict[str, Any]] = {
@@ -636,6 +655,119 @@ def read_optional_structured(path: Path) -> dict[str, Any]:
     return load_structured_file(path)
 
 
+def user_config_path() -> Path:
+    """用户级配置：QQ_USER_CONFIG 指定的文件，没设时是 ~/.config/qq/local.yaml。"""
+    override = os.environ.get("QQ_USER_CONFIG", "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".config" / "qq" / "local.yaml"
+
+
+def _review_fallback(value: Any, where: str, warnings: list[str]) -> list[str] | None:
+    """一层里的 review.fallback。返回 None = 这一层没设；[] = 明确不换人。"""
+    if value is None or value == "" or value == {}:
+        return None
+    if isinstance(value, str):
+        items = [part for part in re.split(r"[\s,]+", value.strip()) if part]
+        if [item.lower() for item in items] == ["none"]:
+            return []
+    elif isinstance(value, list):
+        items = [str(item).strip() for item in value if str(item).strip()]
+    else:
+        warnings.append(f"{where}: key 'review.fallback': expected a list such as [neon, claude], got {value!r}; ignored")
+        return None
+    names: list[str] = []
+    for item in items:
+        name = item.lower()
+        if name not in REVIEW_FALLBACK_REVIEWERS:
+            warnings.append(
+                f"{where}: key 'review.fallback': unknown reviewer {item!r} "
+                f"(fallback reviewers: {', '.join(REVIEW_FALLBACK_REVIEWERS)}); skipped"
+            )
+            continue
+        if name not in names:
+            names.append(name)
+    return names
+
+
+def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str | None:
+    """一层里的文本键（neon_command、claude_model、claude_effort）。返回 None = 这一层没设。"""
+    if value is None or value == {}:
+        return None
+    if isinstance(value, (bool, dict, list)):
+        warnings.append(f"{where}: key 'review.{key}': expected text, got {value!r}; ignored")
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if "\n" in text or "\r" in text:
+        warnings.append(f"{where}: key 'review.{key}': must be a single line; ignored")
+        return None
+    return text
+
+
+def resolve_review_config(
+    project_dir: Path,
+    shared: dict[str, Any] | None = None,
+    local: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """review 段：换人顺序、Neon 命令、Claude 审查的 model / effort，各来自哪一层，以及读的时候碰到的问题。
+
+    shared / local 是已经读好的 qq.yaml、.qq/local.yaml（resolve_project_config 传进来，免得再读一遍）；
+    这两份解析不了照旧抛 ConfigError。用户级配置读不了只记一条警告。
+    """
+    shared_path = project_dir / "qq.yaml"
+    local_path = project_dir / ".qq" / "local.yaml"
+    if shared is None:
+        shared = read_optional_structured(shared_path)
+    if local is None:
+        local = read_optional_structured(local_path)
+
+    warnings: list[str] = []
+    user_path = user_config_path()
+    try:
+        user = read_optional_structured(user_path)
+    except ConfigError as exc:
+        warnings.append(f"{exc}; user-level review settings ignored")
+        user = {}
+    env_layer = {key: os.environ[var] for key, var in REVIEW_ENV_VARS.items() if os.environ.get(var, "").strip()}
+
+    layers = [
+        ("qq_yaml", str(shared_path), shared.get("review")),
+        ("user_config", str(user_path), user.get("review")),
+        ("env", "environment (QQ_REVIEW_*)", env_layer),
+        ("qq_local_yaml", str(local_path), local.get("review")),
+    ]
+    result: dict[str, Any] = {"fallback": [], "neon_command": "", "claude_model": "", "claude_effort": ""}
+    sources = {key: "" for key in result}
+    for source, where, section in layers:
+        if section is None or section == {}:
+            continue
+        if not isinstance(section, dict):
+            warnings.append(f"{where}: key 'review': expected a mapping, got {section!r}; ignored")
+            continue
+        fallback = _review_fallback(section.get("fallback"), where, warnings)
+        if fallback is not None:
+            result["fallback"] = fallback
+            sources["fallback"] = source
+        for key in REVIEW_TEXT_KEYS:
+            text = _review_text(key, section.get(key), where, warnings)
+            if text is None:
+                continue
+            if key == "neon_command" and source == "qq_yaml":
+                warnings.append(
+                    f"{where}: key 'review.neon_command' is ignored in qq.yaml, which is committed to the repository; "
+                    f"set it in {user_path}, .qq/local.yaml or QQ_REVIEW_NEON_COMMAND"
+                )
+                continue
+            result[key] = text
+            sources[key] = source
+    result["sources"] = sources
+    result["user_config_path"] = str(user_path)
+    result["warnings"] = warnings
+    return result
+
+
 def merge_unique(base: list[str], additions: list[str]) -> list[str]:
     return dedupe([*base, *additions])
 
@@ -946,6 +1078,8 @@ def resolve_project_config(project_dir: Path, workflow_override: str = "") -> di
     if task_focus is None:
         task_focus = shared.get("task_focus")
 
+    review = resolve_review_config(project_dir, shared, local)
+
     return {
         "version": version,
         "config_format": config_format,
@@ -978,6 +1112,7 @@ def resolve_project_config(project_dir: Path, workflow_override: str = "") -> di
         "enabled_hooks": enabled_hooks,
         "enabled_rules": enabled_rules,
         "task_focus": task_focus,
+        "review": review,
         "install_preferences": install_preferences,
         "available_install_hosts": sorted(VALID_INSTALL_HOSTS),
         "shared_config_exists": shared_yaml_path.is_file(),
@@ -1024,10 +1159,22 @@ def main() -> int:
     skill_parser.add_argument("skill", help="Skill id")
     skill_parser.add_argument("--project", default=".", help="Project root (defaults to cwd)")
 
+    # 审查脚本（review.sh）读换人设置用：一行一个 key=value，fallback 的各审查人用空格隔开，warning 可以有多行
+    review_parser = subparsers.add_parser("review", help="Print the review settings as key=value lines (for review.sh)")
+    review_parser.add_argument("--project", default=".", help="Project root (defaults to cwd)")
+
     args = parser.parse_args()
     command = args.command or "resolve"
     project_dir = Path(getattr(args, "project", ".")).resolve()
     try:
+        if command == "review":
+            review = resolve_review_config(project_dir)
+            print(f"fallback={' '.join(review['fallback'])}")
+            for key in REVIEW_TEXT_KEYS:
+                print(f"{key}={review[key]}")
+            for warning in review["warnings"]:
+                print(f"warning={warning}")
+            return 0
         payload = resolve_project_config(project_dir, getattr(args, "workflow", ""))
     except ConfigError as exc:
         # 所有子命令都走这里：stdout 不输出任何结果，免得调用方把半截结果当真

@@ -122,10 +122,12 @@ MODULES: dict[str, dict[str, Any]] = {
         "depends_on": ["hooks-core"],
     },
     "workflow-review-scripts": {
+        # review.sh 是唯一的审查实现，另外四个是转调它的入口；它读换人设置用 runtime-core 里的 qq-config.py
         "description": "Review scripts for code and plan review.",
         "entries": [
             "scripts/codex-common.sh",
             "scripts/review-prompts.sh",
+            "scripts/review.sh",
             "scripts/code-review.sh",
             "scripts/plan-review.sh",
             "scripts/claude-review.sh",
