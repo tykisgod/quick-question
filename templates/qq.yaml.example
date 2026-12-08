@@ -30,8 +30,8 @@ workflow: heavy-review
 
 # review: who reviews when Codex can't (the CLI is not installed, or Codex reports its usage limit).
 # Usually set once per machine in ~/.config/qq/local.yaml instead (QQ_USER_CONFIG points elsewhere);
-# review.neon_command runs a local command, so it is read only from there, an uncommitted .qq/local.yaml
-# or QQ_REVIEW_NEON_COMMAND, never from a committed file. Leaving it out keeps the old behavior.
+# review.neon_command runs a local command, so it is read only from there or QQ_REVIEW_NEON_COMMAND,
+# never from this file or .qq/local.yaml. Leaving the section out keeps the old behavior.
 # review:
 #   fallback: [claude]       # tried in order after Codex: neon, claude
 #   claude_model: opus       # claude -p --model

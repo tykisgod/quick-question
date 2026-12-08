@@ -74,7 +74,7 @@ flowchart TD
 
 ## 前置条件
 
-- **Codex 审阅**（`/qq:codex-code-review`、`/qq:codex-plan-review`）：需要 Codex CLI（`npm install -g @openai/codex`）。没装、或 Codex 报额度用完时，可以照 `review.fallback` 换到 Neon、再到 Claude（[审查换人](configuration.md#审查换人)），报告按实际答上的审查人命名
+- **Codex 审阅**（`/qq:codex-code-review`、`/qq:codex-plan-review`）：需要 Codex CLI（`npm install -g @openai/codex`）。没装、或 Codex 报额度用完时，可以照 `review.fallback` 换到 Neon、再到 Claude（[审查换人](configuration.md#审查换人)）；跑 Neon 的命令 `review.neon_command` 只从用户级配置或 `QQ_REVIEW_NEON_COMMAND` 读，从不读项目里的文件；报告按实际答上的审查人命名
 - **Claude 审阅**（`/qq:claude-code-review`、`/qq:claude-plan-review`）：需要 Claude CLI（`claude`）；`review.claude_model` / `review.claude_effort` 设它的 `--model` / `--effort`
 - **MCP 一次性审阅**：`qq_code_review` 和 `qq_plan_review` MCP 工具可供非 Claude 宿主使用（一次性执行，不含验证循环）；`reviewer` 取 `claude`、`codex`（同样会换人）或 `neon`，结果里的 `reviewer` 是实际答上的那一位
 

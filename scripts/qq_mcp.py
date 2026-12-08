@@ -65,7 +65,7 @@ class BridgeAdapter(Protocol):
 REVIEWERS = ("claude", "codex", "neon")
 REVIEWER_DESCRIPTION = (
     "Which reviewer to use. codex moves down review.fallback (e.g. [neon, claude]) when Codex is not installed "
-    "or out of usage; neon runs review.neon_command from the user or worktree qq config. "
+    "or out of usage; neon runs review.neon_command from the user config or QQ_REVIEW_NEON_COMMAND. "
     "The result's reviewer field names the one that actually reviewed."
 )
 

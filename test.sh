@@ -8157,14 +8157,23 @@ else
   fail "neon_command splitting wrong: '$RF_SPLIT_ARGS' $(printf '%s' "$RF_SPLIT" | grep 'warning=' | head -1)"
 fi
 RF_BAD=""
-for rf_cmd in 'python3 neon.py a; b' 'python3 neon.py | tee x' 'python3 neon.py $(id)' 'python3 neon.py `id`' 'python3 neon.py > out'; do
+for rf_cmd in 'python3 neon.py a; b' 'python3 neon.py | tee x' 'python3 neon.py $(id)' 'python3 neon.py `id`' 'python3 neon.py > out' \
+              'FOO=bar python3 neon.py' 'python3 neon.py *.md' 'python3 neon?.py' 'python3 neon.py [ab]' 'python3 neon.py $HOME' \
+              '${HOME}/bin/neon' 'python3 neon.py "$(id)"' 'python3 neon.py "`id`"'; do
   RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="$rf_cmd")" || RF_SPLIT=""
   [[ "$RF_SPLIT" != *"neon_arg="* && "$RF_SPLIT" == *"is not supported); ignored"* ]] || RF_BAD+=" [$rf_cmd]"
 done
 if [[ -z "$RF_BAD" ]]; then
-  pass "neon_command with unquoted shell syntax (; | \$( \` >) is refused with a warning"
+  pass "neon_command with shell syntax is refused with a warning: ; | \$( \` >, NAME=value before the command, wildcards * ? [, \$VAR / \${VAR}, \$ or \` inside double quotes"
 else
-  fail "neon_command with unquoted shell syntax was accepted:$RF_BAD"
+  fail "neon_command with shell syntax was accepted:$RF_BAD"
+fi
+RF_SPLIT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="python3 neon.py '\$HOME' '*.md' \\? \"\\\$x\" --opt=A=b")" || RF_SPLIT=""
+RF_SPLIT_ARGS="$(printf '%s\n' "$RF_SPLIT" | sed -n 's/^neon_arg=//p' | tr '\n' '|')"
+if [[ "$RF_SPLIT_ARGS" == 'python3|neon.py|$HOME|*.md|?|$x|--opt=A=b|' && "$RF_SPLIT" != *"warning="* ]]; then
+  pass "quoted or escaped \$, wildcards and a later NAME=value are plain arguments"
+else
+  fail "quoted \$ / wildcards / later NAME=value were refused or changed: '$RF_SPLIT_ARGS'"
 fi
 # 换人链全失败、最后一位留下部分输出：报告头写明它没审完，「Before it」只列排在它前面的
 FAKE_CODEX=quota FAKE_NEON=2 FAKE_CLAUDE_RC=1 FAKE_CLAUDE_PARTIAL=1 rf_review "$RF_REPO" "$RF/user.yaml" code-review.sh --base main
@@ -8330,99 +8339,45 @@ else
   fail "quoting the usage-limit text in a successful review triggered a fallback (rc=$RF_RC, '$RF_REPORT')"
 fi
 
-# 7. qq.yaml 里的 neon_command 不执行；.qq/local.yaml 里的照用
+# 7. neon_command 只从用户级配置和 QQ_REVIEW_NEON_COMMAND 读：项目里的 qq.yaml、.qq/local.yaml 说不清是谁放的
+#   （提交、子模块、压缩包、符号链接），写在那里的不执行；提交没提交、在不在 git 仓库里都一样
 RF_REPO2="$(rf_repo yaml)"
 printf 'review:\n  fallback: [neon]\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO2/qq.yaml"
 FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
 if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" && -z "$(rf_reports "$RF_REPO2")" ]] \
-   && grep -qF "qq.yaml: key 'review.neon_command' is ignored there, since that file is committed" "$RF/last.err" \
+   && grep -qF "qq.yaml: key 'review.neon_command' is ignored there: it runs a command, so it is read only from the user config ($RF/no-user.yaml)" "$RF/last.err" \
    && grep -qF 'Neon skipped: review.neon_command is not set' "$RF/last.err"; then
-  pass "a neon_command written in the committed qq.yaml is never executed (warned and skipped)"
+  pass "a neon_command in the project's qq.yaml is never executed (warned, pointing to the user config)"
 else
   fail "qq.yaml neon_command: rc=$RF_RC, ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no), $(tail -2 "$RF/last.err" | tr '\n' '|')"
 fi
 mkdir -p "$RF_REPO2/.qq"
 printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO2/.qq/local.yaml"
-FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
-if [[ "$RF_RC" == 0 && -e "$RF/rec/repo-neon-ran" && -f "$RF_REPO2/plan_neon_review.md" ]]; then
-  pass "the same neon_command in the worktree's .qq/local.yaml is used (fallback from qq.yaml still applies)"
-else
-  fail ".qq/local.yaml neon_command not used: rc=$RF_RC, $(tail -2 "$RF/last.err" | tr '\n' '|')"
-fi
-
-(cd "$RF_REPO2" && git add -f qq.yaml .qq/local.yaml && git commit -qm "commit the review config") >/dev/null 2>&1
-FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
-RF_W5="$(cd "$RF_REPO2" && PATH="$RF/bin:$PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || RF_W5="rc=$?"
-if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" && "$RF_W5" == "codex" ]] \
-   && grep -qF "local.yaml: key 'review.neon_command' is ignored there, since that file is committed" "$RF/last.err"; then
-  pass "once .qq/local.yaml is committed, its neon_command is ignored like qq.yaml's (warned, never run, not offered by --which)"
-else
-  fail "a committed .qq/local.yaml neon_command was used: rc=$RF_RC, which='$RF_W5', ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
-fi
-
-# 拦已提交的 .qq/local.yaml 要往不认的一边判：大小写不同的同一份文件、符号链接、在仓库里 git 却判不了，都不认
-RF_REPO3="$(rf_repo casevariant)"
-mkdir -p "$RF_REPO3/.qq"
-printf 'review:\n  fallback: [neon]\n' > "$RF_REPO3/qq.yaml"
-printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO3/.qq/Local.yaml"
-(cd "$RF_REPO3" && git add qq.yaml .qq/Local.yaml && git commit -qm "commit .qq/Local.yaml") >/dev/null 2>&1
-touch "$RF/CaseProbe"
-if [[ -e "$RF/caseprobe" ]]; then
-  RF_CASE_FS="case-insensitive file system: .qq/local.yaml opens the committed .qq/Local.yaml"
-else
-  # 大小写敏感的文件系统上打开的是另一份文件，不存在这条绕法；照样核不分大小写的判法：旁边没提交的 .qq/local.yaml 也不认
-  cp "$RF_REPO3/.qq/Local.yaml" "$RF_REPO3/.qq/local.yaml"
-  RF_CASE_FS="case-sensitive file system: a committed .qq/Local.yaml next to an uncommitted .qq/local.yaml"
-fi
-FAKE_CODEX=quota rf_review "$RF_REPO3" "$RF/no-user.yaml" plan-review.sh plan.md
-if [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" ]] && grep -qF "is ignored there, since that file is committed to the repository" "$RF/last.err"; then
-  pass "a committed .qq/local.yaml in another letter case is still refused ($RF_CASE_FS)"
-else
-  fail "a committed case variant of .qq/local.yaml was used ($RF_CASE_FS): rc=$RF_RC, ran=$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
-fi
-RF_REPO4="$(rf_repo symlinked)"
-mkdir -p "$RF_REPO4/cfg"
-printf 'review:\n  fallback: [neon]\n' > "$RF_REPO4/qq.yaml"
-printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO4/cfg/local.yaml"
-ln -s cfg "$RF_REPO4/.qq" 2>/dev/null || true
-if [[ -L "$RF_REPO4/.qq" ]]; then
-  (cd "$RF_REPO4" && git add qq.yaml cfg/local.yaml .qq && git commit -qm "commit a .qq symlink") >/dev/null 2>&1
-  FAKE_CODEX=quota rf_review "$RF_REPO4" "$RF/no-user.yaml" plan-review.sh plan.md
-  RF_RAN_DIR="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
-  grep -qF "since it is reached through a symbolic link" "$RF/last.err" && RF_WARN_DIR=1 || RF_WARN_DIR=0
-  $QQ_PY -c "import os, sys; os.remove(sys.argv[1])" "$RF_REPO4/.qq"   # 换成真目录，里面的 local.yaml 自己是链接
-  mkdir -p "$RF_REPO4/.qq"
-  ln -s ../cfg/local.yaml "$RF_REPO4/.qq/local.yaml"
-  FAKE_CODEX=quota rf_review "$RF_REPO4" "$RF/no-user.yaml" plan-review.sh plan.md
-  RF_RAN_FILE="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
-  if [[ "$RF_RAN_DIR" == no && "$RF_WARN_DIR" == 1 && "$RF_RAN_FILE" == no ]] && grep -qF "since it is reached through a symbolic link" "$RF/last.err"; then
-    pass "a .qq directory or a local.yaml that is a symbolic link (committed .qq -> cfg, or local.yaml -> ../cfg/local.yaml) is refused"
-  else
-    fail "a symlinked .qq/local.yaml was used: dir ran=$RF_RAN_DIR warned=$RF_WARN_DIR, file ran=$RF_RAN_FILE"
+RF_BAD=""
+for rf_state in uncommitted committed; do
+  if [[ "$rf_state" == committed ]]; then
+    (cd "$RF_REPO2" && git add -f qq.yaml .qq/local.yaml && git commit -qm "commit the review config") >/dev/null 2>&1
   fi
-else
-  skip "symlinked .qq/local.yaml is refused" "ln -s does not make symbolic links on this system"
-fi
-RF_REPO5="$(rf_repo giterror)"
-mkdir -p "$RF_REPO5/.qq"
-printf 'review:\n  fallback: [neon]\n' > "$RF_REPO5/qq.yaml"
-printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF_REPO5/.qq/local.yaml"
-FAKE_CODEX=quota rf_review "$RF_REPO5" "$RF/no-user.yaml" plan-review.sh plan.md
-RF_RAN_OK="$([[ -e "$RF/rec/repo-neon-ran" ]] && echo yes || echo no)"
-printf 'not an index' > "$RF_REPO5/.git/index"
-FAKE_CODEX=quota rf_review "$RF_REPO5" "$RF/no-user.yaml" plan-review.sh plan.md
-if [[ "$RF_RAN_OK" == yes && ! -e "$RF/rec/repo-neon-ran" ]] && grep -qF "since git could not check whether it is committed (git exited" "$RF/last.err"; then
-  pass "inside a git repository, a git failure (corrupt index) refuses the .qq/local.yaml neon_command; the same untracked file is used while git works"
-else
-  fail "a git failure did not refuse the .qq/local.yaml neon_command (healthy run used it: $RF_RAN_OK; $(grep -F 'neon_command' "$RF/last.err" | head -1))"
-fi
+  FAKE_CODEX=quota rf_review "$RF_REPO2" "$RF/no-user.yaml" plan-review.sh plan.md
+  rf_which="$(cd "$RF_REPO2" && PATH="$RF/bin:$PATH" QQ_PY="$RF_PY" QQ_USER_CONFIG="$RF/no-user.yaml" bash "$SCRIPT_DIR/scripts/plan-review.sh" --which 2>/dev/null)" || rf_which="rc=$?"
+  [[ "$RF_RC" != 0 && ! -e "$RF/rec/repo-neon-ran" && "$rf_which" == "codex" ]] \
+    && grep -qF "local.yaml: key 'review.neon_command' is ignored there: it runs a command" "$RF/last.err" || RF_BAD+=" ${rf_state}:rc=$RF_RC,which=$rf_which"
+done
 mkdir -p "$RF/nogit/.qq"
 printf 'review:\n  neon_command: bash "%s/repo-neon.sh"\n' "$RF" > "$RF/nogit/.qq/local.yaml"
 RF_OUT="$(rf_review_cfg "$RF/nogit" "$RF/no-user.yaml")" || RF_OUT=""
-if [[ "$RF_OUT" == *"neon_arg=$RF/repo-neon.sh"* && "$RF_OUT" != *"warning="* ]]; then
-  pass "outside any git repository the .qq/local.yaml neon_command is used without asking git"
+[[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"local.yaml: key 'review.neon_command' is ignored there"* ]] || RF_BAD+=" outside-git"
+if [[ -z "$RF_BAD" ]]; then
+  pass "a neon_command in .qq/local.yaml is never executed: uncommitted, committed, or outside any git repository (an unpacked archive); --which never offers Neon for it"
 else
-  fail "outside a git repository the .qq/local.yaml neon_command was refused: $(printf '%s' "$RF_OUT" | tr '\n' '|')"
+  fail "a .qq/local.yaml neon_command was used:$RF_BAD"
+fi
+RF_OUT="$(rf_review_cfg "$RF_REPO2" "$RF/user-layer.yaml")" || RF_OUT=""
+RF_OUT2="$(rf_review_cfg "$RF_REPO2" "$RF/user-layer.yaml" QQ_REVIEW_NEON_COMMAND="from-env --prompt-file")" || RF_OUT2=""
+if [[ "$RF_OUT" == *$'neon_arg=user-neon\nneon_arg=--prompt-file'* && "$RF_OUT2" == *$'neon_arg=from-env\nneon_arg=--prompt-file'* && "$RF_OUT2" != *"neon_arg=user-neon"* ]]; then
+  pass "neon_command is read from the user config and QQ_REVIEW_NEON_COMMAND (the variable wins), even where the project also writes one"
+else
+  fail "neon_command from the user config / environment: $(printf '%s' "$RF_OUT" | grep neon_arg | tr '\n' ' ') / $(printf '%s' "$RF_OUT2" | grep neon_arg | tr '\n' ' ')"
 fi
 
 # 8. MCP：审查人取值三种；codex 换人后结果里报实际审查人（MCP 只认认得出引擎的项目：给夹具补一个 Unity 版本文件）

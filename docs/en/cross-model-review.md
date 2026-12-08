@@ -74,7 +74,7 @@ The cross-model pattern extends beyond code. Both `/qq:codex-plan-review` and `/
 
 ## Requirements
 
-- **Codex review** (`/qq:codex-code-review`, `/qq:codex-plan-review`): Requires Codex CLI (`npm install -g @openai/codex`). When it is not installed or Codex reports its usage limit, the review can move to Neon and then Claude, as `review.fallback` says ([Reviewer Fallback](configuration.md#reviewer-fallback)); the report is then named after the reviewer that answered
+- **Codex review** (`/qq:codex-code-review`, `/qq:codex-plan-review`): Requires Codex CLI (`npm install -g @openai/codex`). When it is not installed or Codex reports its usage limit, the review can move to Neon and then Claude, as `review.fallback` says ([Reviewer Fallback](configuration.md#reviewer-fallback)); the command that runs Neon, `review.neon_command`, is read only from the user config or `QQ_REVIEW_NEON_COMMAND`, never from files inside the project; the report is then named after the reviewer that answered
 - **Claude review** (`/qq:claude-code-review`, `/qq:claude-plan-review`): Requires Claude CLI (`claude`); `review.claude_model` / `review.claude_effort` set its `--model` / `--effort`
 - **MCP one-shot review**: `qq_code_review` and `qq_plan_review` MCP tools are available for non-Claude hosts (one-shot, no verification loop); `reviewer` is `claude`, `codex` (with the same fallback) or `neon`, and the result's `reviewer` names the one that answered
 

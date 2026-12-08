@@ -22,13 +22,14 @@
 #            (its own "ERROR: ... usage limit ... try again at ..." line at the end of its stderr), the review
 #            moves down review.fallback, e.g. [neon, claude]; with no fallback configured it fails as before.
 #            Any other Codex error fails the run.
-#   neon   - review.neon_command: one command with its arguments (split like a shell does, run without one),
+#   neon   - review.neon_command, read only from the user config or QQ_REVIEW_NEON_COMMAND: one command with
+#            its arguments (split like a shell does, run without one),
 #            run in the project root with the prompt file appended as its last argument; it prints the review
 #            on stdout and exits 0. Exit 2 means unavailable, 1 failed; any non-zero exit (or no output) moves
 #            on to the next reviewer.
 #   claude - `claude -p`, plus --model / --effort when review.claude_model / review.claude_effort are set.
 #   The review settings come from `qq-config.py review` (qq.yaml < ~/.config/qq/local.yaml or $QQ_USER_CONFIG
-#   < QQ_REVIEW_* < .qq/local.yaml); they are read only when a run needs them.
+#   < QQ_REVIEW_* < .qq/local.yaml, except neon_command); they are read only when a run needs them.
 #
 # Output (also printed to stdout), named after the reviewer that answered:
 #   code: Docs/qq/<branch>/<reviewer>-code-review_<YYYY-MM-DD-HHMMSS>.md (-2, -3, ... when that name is taken)
@@ -181,7 +182,7 @@ review_pick_primary() {
       ;;
     neon)
       if ! review_ready neon; then
-        echo "Error: ${SKIP_REASON}; set it in ~/.config/qq/local.yaml (or \$QQ_USER_CONFIG), an uncommitted .qq/local.yaml or QQ_REVIEW_NEON_COMMAND" >&2
+        echo "Error: ${SKIP_REASON}; set it in the user config (~/.config/qq/local.yaml, or the file \$QQ_USER_CONFIG names) or QQ_REVIEW_NEON_COMMAND" >&2
         exit 1
       fi
       CHAIN=(neon)
