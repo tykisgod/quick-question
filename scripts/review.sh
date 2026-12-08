@@ -76,6 +76,22 @@ CFG_FALLBACK=""
 CFG_CLAUDE_MODEL=""
 CFG_CLAUDE_EFFORT=""
 NEON_ARGV=()   # review.neon_command 拆好的参数（qq-config 按 shell 词法拆，这里不经 shell 直接执行）
+# 读设置失败（项目的 qq.yaml、.qq/local.yaml 写坏了）时说不说一句：可能配了换人才说（用户级配置文件在、设了 QQ_REVIEW_*、
+# 或者那两份文件的原文里出现了 review 键），不然不出声：没配换人的人看到的和换人之前一样（坏配置别的 qq 命令自会报）
+review_may_be_configured() {
+  local user_cfg="${QQ_USER_CONFIG:-}"
+  if [[ -z "$user_cfg" ]]; then user_cfg="${HOME:-}/.config/qq/local.yaml"; fi
+  if [[ "$user_cfg" == "~/"* ]]; then user_cfg="${HOME:-}/${user_cfg#\~/}"; fi
+  [[ -f "$user_cfg" ]] && return 0
+  [[ -n "${QQ_REVIEW_FALLBACK:-}${QQ_REVIEW_NEON_COMMAND:-}${QQ_REVIEW_CLAUDE_MODEL:-}${QQ_REVIEW_CLAUDE_EFFORT:-}" ]] && return 0
+  # 一份一份查：BSD grep 有一份文件打不开就退 2，哪怕另一份里认到了
+  local file
+  for file in "$PROJECT_ROOT/qq.yaml" "$PROJECT_ROOT/.qq/local.yaml"; do
+    [[ -f "$file" ]] && grep -qE '(^|[{,[:space:]])["'"'"']?review["'"'"']?[[:space:]]*:' "$file" && return 0
+  done
+  return 1
+}
+
 review_load_config() {
   (( CFG_LOADED )) && return 0
   CFG_LOADED=1
@@ -84,6 +100,7 @@ review_load_config() {
   TMP_FILES+=("$err_file")
   out="$("$QQ_PY" "$(dirname "$0")/qq-config.py" review --project "$PROJECT_ROOT" 2>"$err_file")" || status=$?
   if (( status != 0 )); then
+    review_may_be_configured || return 0
     echo ">>> Warning: could not read the review settings ($(tail -1 "$err_file")); going on without review.fallback, review.neon_command and the Claude model / effort" >&2
     return 0
   fi

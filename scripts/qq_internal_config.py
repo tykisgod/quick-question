@@ -695,8 +695,9 @@ def _review_fallback(value: Any, where: str, warnings: list[str]) -> list[str] |
 
 
 # qq-config.py review 给 review.sh 的是「一行一个 key=value」：值里要是有换行（\r、\n）或 NUL（bash 变量装不下），
-# 一个值就能拆出别的行、冒充 fallback= / neon_arg=。所以要执行的东西（neon_command 拆出的参数、用户级配置的路径）
-# 带这些字符就整条不认，只拿来显示的（警告里拼进去的路径、报错原文）在输出时转义成可见的 \n 这类（_review_protocol_value）。
+# 一个值就能拆出别的行、冒充 fallback= / neon_arg=。所以输出时每个值的控制字符都转义成可见的 \n 这类
+# （_review_protocol_value）。要执行的值（neon_command 拆出的每个参数、claude_model、claude_effort）转义了就不是原样了，
+# 所以带任何控制字符就整条不认（和输出端同一个 _CONTROL_CHARS）；用户级配置的路径带换行或 NUL 时 neon_command 也不认。
 _LINE_BREAKERS = re.compile(r"[\r\n\x00]")
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
@@ -727,8 +728,10 @@ def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str |
     text = str(value).strip()
     if not text:
         return None
-    if _LINE_BREAKERS.search(text):
-        warnings.append(f"{where}: key 'review.{key}': must be a single line without control characters; ignored")
+    # neon_command 的原文里，引号外的制表符是词之间的空白、不进参数，拆出的参数另查（见 resolve_review_config）
+    if (_LINE_BREAKERS if key == "neon_command" else _CONTROL_CHARS).search(text):
+        what = "a line break or NUL" if key == "neon_command" else "a control character (tab, line break, ...)"
+        warnings.append(f"{where}: key 'review.{key}': contains {what}; ignored")
         return None
     return text
 
@@ -904,11 +907,11 @@ def resolve_review_config(
                 argv = _neon_argv(text, where, warnings)
                 if argv is None:
                     continue
-                if any(_LINE_BREAKERS.search(arg) for arg in argv) or _LINE_BREAKERS.search(str(user_path)):
-                    # 比如 ~ 展开出来的家目录、用户级配置的路径里带换行：拆出来的参数照样能冒充别的行，整条不认
+                if any(_CONTROL_CHARS.search(arg) for arg in argv) or _LINE_BREAKERS.search(str(user_path)):
+                    # 比如引号里的制表符、~ 展开出来的家目录里的换行：执行的就不是原样了；用户级配置的路径带换行也不认
                     warnings.append(
-                        f"{where}: key 'review.neon_command': an argument or the user config path contains a line "
-                        f"break or NUL; ignored"
+                        f"{where}: key 'review.neon_command': an argument contains a control character (tab, line "
+                        f"break, ...) or the user config path a line break or NUL; ignored"
                     )
                     continue
                 neon_argv = argv

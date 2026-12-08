@@ -8416,17 +8416,66 @@ fi
 # 要执行的值带换行就整条不认：~ 展开出来的家目录、用户级配置的路径
 RF_OUT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" HOME="$RF/home"$'\n'"x" USERPROFILE="$RF/home"$'\n'"x" QQ_REVIEW_NEON_COMMAND="python3 ~/neon.py")" || RF_OUT=""
 RF_BAD=""
-[[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"an argument or the user config path contains a line break or NUL; ignored"* ]] || RF_BAD+=" home"
+[[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"an argument contains a control character"* ]] || RF_BAD+=" home"
+if [[ -z "$RF_BAD" ]]; then
+  pass "a neon_command whose arguments contain a line break (~ expanding to a home with one) is refused"
+else
+  fail "a neon_command argument with a line break was accepted"
+fi
 RF_CFGDIR="$RF/cfg"$'\n'"dir"
 if mkdir -p "$RF_CFGDIR" 2>/dev/null && [[ -d "$RF_CFGDIR" ]]; then
   printf 'review:\n  neon_command: python3 neon.py\n' > "$RF_CFGDIR/local.yaml"
   RF_OUT="$(rf_review_cfg "$RF/home" "$RF_CFGDIR/local.yaml")" || RF_OUT=""
-  [[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"contains a line break or NUL; ignored"* ]] || RF_BAD+=" user-config-path"
-fi
-if [[ -z "$RF_BAD" ]]; then
-  pass "a neon_command whose arguments (~ expanding to a home with a line break) or user config path contain a line break is refused"
+  if [[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *"or the user config path a line break or NUL; ignored"* ]]; then
+    pass "a neon_command read from a user config whose path contains a line break is refused"
+  else
+    fail "a neon_command from a user config path with a line break was accepted: $(printf '%s' "$RF_OUT" | tr '\n' '|')"
+  fi
 else
-  fail "a neon_command with a line break was accepted:$RF_BAD"
+  skip "a neon_command from a user config path with a line break is refused" "this file system does not allow a line break in a directory name"
+fi
+# 要执行的值执行前就拒所有控制字符（和输出端转义的是同一批）：引号里的制表符、claude_model 里的响铃；
+# neon_command 原文里引号外当分隔用的制表符是空白，照常拆
+RF_OUT="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="mytool --sep \"a"$'\t'"b\"" \
+  QQ_REVIEW_CLAUDE_MODEL="m"$'\a'"x" QQ_REVIEW_CLAUDE_EFFORT="hi"$'\t'"gh")" || RF_OUT=""
+RF_OUT2="$(rf_review_cfg "$RF/home" "$RF/no-user.yaml" QQ_REVIEW_NEON_COMMAND="mytool"$'\t'"--x")" || RF_OUT2=""
+if [[ "$RF_OUT" != *"neon_arg="* && "$RF_OUT" == *$'\nclaude_model=\nclaude_effort=\n'* ]] \
+   && [[ "$RF_OUT" == *"key 'review.neon_command': an argument contains a control character"* ]] \
+   && [[ "$RF_OUT" == *"key 'review.claude_model': contains a control character"* && "$RF_OUT" == *"key 'review.claude_effort': contains a control character"* ]] \
+   && [[ "$RF_OUT2" == *$'neon_arg=mytool\nneon_arg=--x'* && "$RF_OUT2" != *"warning="* ]]; then
+  pass "values that get executed are refused when they hold a control character (a quoted tab in neon_command, control characters in claude_model / claude_effort); a tab between words is just a separator"
+else
+  fail "control characters in executed values: $(printf '%s' "$RF_OUT" | tr '\n' '|') / $(printf '%s' "$RF_OUT2" | tr '\n' '|')"
+fi
+
+# 读不了设置（项目的 qq.yaml 写坏了）时，没配换人就不出声：stderr 和换人之前一样；可能配了换人时才说一句
+RF_REPO6="$(rf_repo brokenyaml)"
+printf 'workflow: heavy-review\ninstall:\n\thosts: [claude]\n' > "$RF_REPO6/qq.yaml"
+(cd "$RF_REPO6" && git add qq.yaml && git commit -qm "a qq.yaml with a tab in its indentation") >/dev/null 2>&1
+rf_review "$RF_REPO6" "$RF/no-user.yaml" claude-review.sh --base main
+RF_ERR_SHAPE="$(sed -e 's/^>>> Diff written to .*(\( *[0-9]*\) lines)$/>>> Diff written to TMP (N lines)/' \
+  -e 's#^>>> Review saved to: Docs/qq/feature_x/claude-code-review_[0-9-]*\.md$#>>> Review saved to: REPORT#' "$RF/last.err" | tr '\n' '|')"
+FAKE_CODEX=quota rf_review "$RF_REPO6" "$RF/no-user.yaml" code-review.sh --base main
+RF_RC_Q="$RF_RC"; RF_ERR_Q="$(cat "$RF/last.err")" || RF_ERR_Q=""
+if [[ "$RF_ERR_SHAPE" == '>>> Sending code changes (main...HEAD) to Claude for review...|>>> Diff written to TMP (N lines)||>>> Review saved to: REPORT|' ]] \
+   && [[ "$RF_RC_Q" == 1 && "$RF_ERR_Q" != *"review settings"* && "$RF_ERR_Q" != *"Warning"* && "$RF_ERR_Q" == *">>> codex exec failed (exit 1); partial output kept in"* ]]; then
+  pass "with nothing configured, an unreadable project qq.yaml changes nothing on stderr: claude-review.sh and a Codex usage limit read as before"
+else
+  fail "with nothing configured, an unreadable qq.yaml showed up on stderr: '$RF_ERR_SHAPE' / $(printf '%s' "$RF_ERR_Q" | grep -i warning | head -1)"
+fi
+: > "$RF/empty-user.yaml"
+RF_BAD=""
+rf_review "$RF_REPO6" "$RF/empty-user.yaml" claude-review.sh --base main
+grep -qF '>>> Warning: could not read the review settings' "$RF/last.err" || RF_BAD+=" user-config-file"
+QQ_REVIEW_CLAUDE_EFFORT=high rf_review "$RF_REPO6" "$RF/no-user.yaml" claude-review.sh --base main
+grep -qF '>>> Warning: could not read the review settings' "$RF/last.err" || RF_BAD+=" QQ_REVIEW_*"
+printf 'workflow: heavy-review\nreview:\n\tfallback: [claude]\n' > "$RF_REPO6/qq.yaml"
+rf_review "$RF_REPO6" "$RF/no-user.yaml" claude-review.sh --base main
+grep -qF '>>> Warning: could not read the review settings' "$RF/last.err" || RF_BAD+=" review-key-in-qq.yaml"
+if [[ -z "$RF_BAD" ]]; then
+  pass "an unreadable project config is reported when a fallback may be configured: a user config file exists, a QQ_REVIEW_* variable is set, or the broken file has a review key"
+else
+  fail "an unreadable project config was not reported where a fallback may be configured:$RF_BAD"
 fi
 
 # 8. MCP：审查人取值三种；codex 换人后结果里报实际审查人（MCP 只认认得出引擎的项目：给夹具补一个 Unity 版本文件）
