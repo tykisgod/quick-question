@@ -19,20 +19,26 @@
 #
 # Reviewers:
 #   codex  - `codex exec` (codex-common.sh). When Codex is not installed, or fails with its usage limit
-#            ("usage limit" and "try again at" in its output), the review moves down review.fallback, e.g.
-#            [neon, claude]; with no fallback configured it fails as before. Any other Codex error fails the run.
-#   neon   - the local command in review.neon_command, run in the project root with the prompt file appended
-#            as its last argument; it prints the review on stdout and exits 0. Exit 2 means unavailable,
-#            1 failed; any non-zero exit (or no output) moves on to the next reviewer.
+#            (its own "ERROR: ... usage limit ... try again at ..." line at the end of its stderr), the review
+#            moves down review.fallback, e.g. [neon, claude]; with no fallback configured it fails as before.
+#            Any other Codex error fails the run.
+#   neon   - review.neon_command: one command with its arguments (split like a shell does, run without one),
+#            run in the project root with the prompt file appended as its last argument; it prints the review
+#            on stdout and exits 0. Exit 2 means unavailable, 1 failed; any non-zero exit (or no output) moves
+#            on to the next reviewer.
 #   claude - `claude -p`, plus --model / --effort when review.claude_model / review.claude_effort are set.
 #   The review settings come from `qq-config.py review` (qq.yaml < ~/.config/qq/local.yaml or $QQ_USER_CONFIG
 #   < QQ_REVIEW_* < .qq/local.yaml); they are read only when a run needs them.
 #
-# Output (named after the reviewer that answered, created only after it answered; also printed to stdout):
+# Output (also printed to stdout), named after the reviewer that answered:
 #   code: Docs/qq/<branch>/<reviewer>-code-review_<YYYY-MM-DD-HHMMSS>.md (-2, -3, ... when that name is taken)
 #   plan: <document>_review.md (codex), <document>_neon_review.md, <document>_claude_review.md (same directory)
-#   After a fallback the report starts with a "> Reviewer: ..." line saying who reviewed and why the
-#   reviewers before it did not. stderr ends with ">>> Reviewer: <name>" and ">>> Review saved to: <file>".
+#   stderr ends with ">>> Review saved to: <file>". After a fallback the report starts with a "> Reviewer: ..."
+#   line saying who reviewed and why the reviewers before it did not, and no report is left for a reviewer
+#   that did not answer. Without a fallback, arguments, output, exit codes and reports are those of the
+#   scripts before review.sh existed (a failed review keeps its partial output, even an empty one); only the
+#   usage text for a missing plan document differs.
+#   QQ_REVIEW_RESULT_FILE: when set, the name of the reviewer that answered is written there (the MCP tools).
 
 set -euo pipefail
 
@@ -55,70 +61,20 @@ shift 2
 
 WORKFLOW=""   # 技能实际跑的流程（技能参数里的 --workflow），只用来决定立不立审查门
 WHICH=0
+for arg in "$@"; do
+  [[ "$arg" == "--which" ]] && WHICH=1
+done
 CODEX_EFFORT="${QQ_CODEX_EFFORT:-}"
 TMP_FILES=()
 trap 'rm -f "${TMP_FILES[@]+"${TMP_FILES[@]}"}"' EXIT
-
-# ── 参数 ──
-if [[ "$KIND" == "code" ]]; then
-  # Auto-detect default base branch: develop > main > master
-  BASE_BRANCH=""
-  for candidate in develop main master; do
-    if git rev-parse --verify "$candidate" >/dev/null 2>&1; then
-      BASE_BRANCH="$candidate"
-      break
-    fi
-  done
-  MODE="branch"
-  EXT_FILTER=""
-  CUSTOM_PROMPT=""
-  FILES_LIST=()
-  SPEC_FILES=()
-  EFFORT_GIVEN=0
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --base)     BASE_BRANCH="$2"; shift 2 ;;
-      --commits)  MODE="commits"; shift ;;
-      --ext)      EXT_FILTER="$2"; shift 2 ;;
-      --prompt)   CUSTOM_PROMPT="$2"; shift 2 ;;
-      --files)    IFS=' ' read -ra FILES_LIST <<< "$2"; MODE="files"; shift 2 ;;
-      --effort)   CODEX_EFFORT="$2"; EFFORT_GIVEN=1; shift 2 ;;
-      --spec)     SPEC_FILES+=("$2"); shift 2 ;;
-      --auto)     shift ;;  # 技能层的流水线开关（/qq:*-code-review --auto 续跑时会原样带进来），脚本不用
-      --workflow) WORKFLOW="$2"; shift 2 ;;
-      --which)    WHICH=1; shift ;;
-      *) echo "Unknown argument: $1" >&2; exit 1 ;;
-    esac
-  done
-  if (( EFFORT_GIVEN )) && [[ "$PRIMARY" != "codex" ]]; then
-    echo "Error: --effort sets Codex's reasoning effort; the Claude reviewer takes review.claude_effort from the qq config" >&2
-    exit 1
-  fi
-else
-  # 位置参数之外只认 --workflow / --which
-  POSITIONAL=()
-  while [[ $# -gt 0 ]]; do
-    case "$1" in
-      --workflow) WORKFLOW="$2"; shift 2 ;;
-      --which)    WHICH=1; shift ;;
-      *) POSITIONAL+=("$1"); shift ;;
-    esac
-  done
-  DOC_FILE=""
-  CUSTOM_PROMPT=""
-  # 外面包一层长度判断：macOS 自带 bash 3.2 在 set -u 下展开空数组会报 unbound variable
-  if (( ${#POSITIONAL[@]} > 0 )); then DOC_FILE="${POSITIONAL[0]}"; fi
-  if (( ${#POSITIONAL[@]} > 1 )); then CUSTOM_PROMPT="${POSITIONAL[1]}"; fi
-fi
-
 PROJECT_ROOT="$(qq_project_dir)"
 
 # ── 换人设置：qq-config.py review 一行一个 key=value；用到才读，没配换人、Codex 照常跑完的那一次一个字都不读 ──
 CFG_LOADED=0
 CFG_FALLBACK=""
-CFG_NEON_COMMAND=""
 CFG_CLAUDE_MODEL=""
 CFG_CLAUDE_EFFORT=""
+NEON_ARGV=()   # review.neon_command 拆好的参数（qq-config 按 shell 词法拆，这里不经 shell 直接执行）
 review_load_config() {
   (( CFG_LOADED )) && return 0
   CFG_LOADED=1
@@ -136,7 +92,7 @@ review_load_config() {
     value="${line#*=}"
     case "$key" in
       fallback)      CFG_FALLBACK="$value" ;;
-      neon_command)  CFG_NEON_COMMAND="$value" ;;
+      neon_arg)      NEON_ARGV+=("$value") ;;
       claude_model)  CFG_CLAUDE_MODEL="$value" ;;
       claude_effort) CFG_CLAUDE_EFFORT="$value" ;;
       warning)       echo ">>> Warning: ${value}" >&2 ;;
@@ -160,12 +116,12 @@ review_ready() {
       if ! command -v "$1" >/dev/null 2>&1; then SKIP_REASON="not installed"; return 1; fi ;;
     neon)
       review_load_config
-      if [[ -z "$CFG_NEON_COMMAND" ]]; then SKIP_REASON="review.neon_command is not set"; return 1; fi ;;
+      if (( ${#NEON_ARGV[@]} == 0 )); then SKIP_REASON="review.neon_command is not set"; return 1; fi ;;
   esac
   return 0
 }
 
-# ── --which：按现在装了什么、配了什么，列出这一轮会依次试的审查人（额度要真跑才知道） ──
+# ── --which：按现在装了什么、配了什么，列出这一轮会依次试的审查人（额度要真跑才知道），别的参数不看 ──
 if (( WHICH )); then
   WHICH_LIST=()
   if [[ "$PRIMARY" == "codex" ]]; then
@@ -181,62 +137,95 @@ if (( WHICH )); then
   exit 0
 fi
 
-if [[ "$KIND" == "plan" ]]; then
-  if [[ -z "$DOC_FILE" ]]; then
-    echo "Usage: $0 plan <reviewer> <document> [custom_prompt] [--workflow <name>]" >&2
-    exit 1
-  fi
-  if [[ ! -f "$DOC_FILE" ]]; then
-    echo "Error: file not found: $DOC_FILE" >&2
-    exit 1
-  fi
-fi
-
-# ── 先定这一轮从谁开始审：主审查人不在时，Codex 先判换人、再取档位；没配换人就照旧报错 ──
+# ── 定这一轮从谁开始审 ──
+# 各项检查的先后照这几个入口原来的样子（旧版 code-review.sh / claude-review.sh 先查 CLI 再解析参数；plan-review.sh 先取 Codex
+# 档位、再查文档、最后查 CLI；claude-plan-review.sh 先查文档再查 CLI），没配换人时报错和退出码逐字不变。
+# 只有一处按换人改：Codex 没装而配了换人时，先判换人、不取 Codex 的档位。
 NOTES=()   # 排在前面的审查人为什么没审成，写进报告头
 CHAIN=()
-case "$PRIMARY" in
-  codex)
-    if command -v codex >/dev/null 2>&1; then
-      CHAIN=(codex)
-    else
-      review_load_config
-      if [[ -z "$CFG_FALLBACK" ]]; then
-        echo "Error: codex CLI not found. Install with: npm install -g @openai/codex" >&2
-        exit 1
-      fi
-      echo ">>> codex CLI not found; moving down review.fallback (${CFG_FALLBACK})" >&2
-      NOTES+=("Codex: not installed")
-      read -ra CHAIN <<< "$CFG_FALLBACK"
-    fi
-    ;;
-  claude)
-    if ! command -v claude >/dev/null 2>&1; then
-      echo "Error: claude CLI not found. Install Claude Code CLI first." >&2
-      exit 1
-    fi
-    CHAIN=(claude)
-    ;;
-  neon)
-    if ! review_ready neon; then
-      echo "Error: ${SKIP_REASON}; set it in ~/.config/qq/local.yaml (or \$QQ_USER_CONFIG), .qq/local.yaml or QQ_REVIEW_NEON_COMMAND" >&2
-      exit 1
-    fi
-    CHAIN=(neon)
-    ;;
-esac
-
-if [[ "${CHAIN[0]}" == "codex" ]]; then
+CODEX_MISSING=0
+review_codex_missing_error() {
+  echo "Error: codex CLI not found. Install with: npm install -g @openai/codex" >&2
+  exit 1
+}
+review_resolve_codex_effort() {
   # Resolve effort (scripts/codex-common.sh): explicit -> validated against the configured model's
   # supported levels; unset -> that model's highest level (reviews want the deepest reasoning; the
   # effort in config.toml is usually the desktop app's interactive default, often low); `config` -> inherit.
   qq_codex_resolve_effort "$CODEX_EFFORT" || exit 1
   CODEX_EFFORT="$QQ_CODEX_EFFORT_RESOLVED"
-fi
+}
+# review_pick_primary：主审查人能跑就从它开始；Codex 没装时配了换人就从 review.fallback 开始，没配记下 CODEX_MISSING
+review_pick_primary() {
+  case "$PRIMARY" in
+    codex)
+      if command -v codex >/dev/null 2>&1; then
+        CHAIN=(codex)
+        return 0
+      fi
+      review_load_config
+      if [[ -z "$CFG_FALLBACK" ]]; then
+        CODEX_MISSING=1
+        return 0
+      fi
+      echo ">>> codex CLI not found; moving down review.fallback (${CFG_FALLBACK})" >&2
+      NOTES+=("Codex: not installed")
+      read -ra CHAIN <<< "$CFG_FALLBACK"
+      ;;
+    claude)
+      if ! command -v claude >/dev/null 2>&1; then
+        echo "Error: claude CLI not found. Install Claude Code CLI first." >&2
+        exit 1
+      fi
+      CHAIN=(claude)
+      ;;
+    neon)
+      if ! review_ready neon; then
+        echo "Error: ${SKIP_REASON}; set it in ~/.config/qq/local.yaml (or \$QQ_USER_CONFIG), an uncommitted .qq/local.yaml or QQ_REVIEW_NEON_COMMAND" >&2
+        exit 1
+      fi
+      CHAIN=(neon)
+      ;;
+  esac
+}
 
-# ── 拼提示词：每位审查人拿到同一份 ──
 if [[ "$KIND" == "code" ]]; then
+  review_pick_primary
+  (( CODEX_MISSING )) && review_codex_missing_error
+
+  # Auto-detect default base branch: develop > main > master
+  BASE_BRANCH=""
+  for candidate in develop main master; do
+    if git rev-parse --verify "$candidate" >/dev/null 2>&1; then
+      BASE_BRANCH="$candidate"
+      break
+    fi
+  done
+  MODE="branch"
+  EXT_FILTER=""
+  CUSTOM_PROMPT=""
+  FILES_LIST=()
+  SPEC_FILES=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --base)     BASE_BRANCH="$2"; shift 2 ;;
+      --commits)  MODE="commits"; shift ;;
+      --ext)      EXT_FILTER="$2"; shift 2 ;;
+      --prompt)   CUSTOM_PROMPT="$2"; shift 2 ;;
+      --files)    IFS=' ' read -ra FILES_LIST <<< "$2"; MODE="files"; shift 2 ;;
+      --effort)
+        # Codex 的推理强度；Claude 的在 review.claude_effort 里，claude-review.sh 照旧不认这个参数
+        if [[ "$PRIMARY" != "codex" ]]; then echo "Unknown argument: $1" >&2; exit 1; fi
+        CODEX_EFFORT="$2"; shift 2 ;;
+      --spec)     SPEC_FILES+=("$2"); shift 2 ;;
+      --auto)     shift ;;  # 技能层的流水线开关（/qq:*-code-review --auto 续跑时会原样带进来），脚本不用
+      --workflow) WORKFLOW="$2"; shift 2 ;;
+      *) echo "Unknown argument: $1" >&2; exit 1 ;;
+    esac
+  done
+
   # --spec 给的是审查方要去读的文件：先确认存在，再换成绝对路径（审查进程按路径自己读）。
+  # 外面包一层长度判断：macOS 自带 bash 3.2 在 set -u 下展开空数组会报 unbound variable。
   if (( ${#SPEC_FILES[@]} > 0 )); then
     for i in "${!SPEC_FILES[@]}"; do
       spec="${SPEC_FILES[$i]}"
@@ -248,12 +237,45 @@ if [[ "$KIND" == "code" ]]; then
     done
   fi
 
+  if [[ "${CHAIN[0]}" == "codex" ]]; then review_resolve_codex_effort; fi
+
   # Validate base branch looks like a git ref (prevent flag injection)
   if [[ "$BASE_BRANCH" == -* ]]; then
     echo "Error: invalid base branch: $BASE_BRANCH" >&2
     exit 1
   fi
+else
+  # 位置参数之外只认 --workflow（--which 上面已经处理）
+  POSITIONAL=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --workflow) WORKFLOW="$2"; shift 2 ;;
+      *) POSITIONAL+=("$1"); shift ;;
+    esac
+  done
+  DOC_FILE=""
+  CUSTOM_PROMPT=""
+  if (( ${#POSITIONAL[@]} > 0 )); then DOC_FILE="${POSITIONAL[0]}"; fi
+  if (( ${#POSITIONAL[@]} > 1 )); then CUSTOM_PROMPT="${POSITIONAL[1]}"; fi
+  if [[ -z "$DOC_FILE" ]]; then
+    echo "Usage: $0 plan <reviewer> <document> [custom_prompt] [--workflow <name>]" >&2
+    exit 1
+  fi
 
+  if [[ "$PRIMARY" == "codex" ]]; then
+    review_pick_primary
+    if (( CODEX_MISSING )) || [[ "${CHAIN[0]}" == "codex" ]]; then review_resolve_codex_effort; fi
+  fi
+  if [[ ! -f "$DOC_FILE" ]]; then
+    echo "Error: file not found: $DOC_FILE" >&2
+    exit 1
+  fi
+  (( CODEX_MISSING )) && review_codex_missing_error
+  [[ "$PRIMARY" == "codex" ]] || review_pick_primary
+fi
+
+# ── 拼提示词：每位审查人拿到同一份 ──
+if [[ "$KIND" == "code" ]]; then
   # Output file — sanitize branch name to prevent path traversal. Docs/qq/<branch>/ is where the skills look for it.
   BRANCH=$(git branch --show-current | tr '/' '_')
   TIMESTAMP=$(date +"%Y-%m-%d-%H%M%S")
@@ -421,10 +443,10 @@ review_run_neon() {
   local -a statuses=()
   echo ">>> Sending ${WHAT} to Neon for review (review.neon_command)..." >&2
   diff_note
-  # 在项目根目录下跑，提示词文件的路径追加成最后一个参数；它的标准输入给 /dev/null，不吃本脚本的
+  # 在项目根目录下直接执行（不经 shell），提示词文件的路径追加成最后一个参数；它的标准输入给 /dev/null，不吃本脚本的
   [[ $- == *e* ]] && had_errexit=1
   set +e
-  (cd "$PROJECT_ROOT" && bash -c "${CFG_NEON_COMMAND}"' "$@"' qq-neon "$PROMPT_FILE_ABS") < /dev/null | tee "$out"
+  (cd "$PROJECT_ROOT" && "${NEON_ARGV[@]}" "$PROMPT_FILE_ABS") < /dev/null | tee "$out"
   statuses=("${PIPESTATUS[@]}")
   (( had_errexit )) && set -e
   (( statuses[0] != 0 )) && return "${statuses[0]}"
@@ -549,9 +571,13 @@ review_write_report() {
 }
 
 if [[ -z "$ACTUAL" ]]; then
-  if (( ${#NOTES[@]} > 0 )); then
-    echo ">>> No reviewer finished. $(review_notes)" >&2
+  if (( ${#NOTES[@]} == 0 )); then
+    # 没换过人：主审查人自己失败了，照换人之前的样子留报告（没输出也留，计划审查的同名报告因此被清空）、说同一句话
+    REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT")" || exit 1
+    echo ">>> $(review_cmd_label "$LAST_RAN") failed (exit ${LAST_STATUS}); partial output kept in ${REPORT}" >&2
+    exit "$LAST_STATUS"
   fi
+  echo ">>> No reviewer finished. $(review_notes)" >&2
   if [[ -n "$LAST_RAN" ]]; then
     if [[ -s "$LAST_OUT" ]] && REPORT="$(review_write_report "$LAST_RAN" "$LAST_OUT")"; then
       echo ">>> $(review_cmd_label "$LAST_RAN") failed (exit ${LAST_STATUS}); partial output kept in ${REPORT}" >&2
@@ -565,8 +591,11 @@ fi
 REPORT="$(review_write_report "$ACTUAL" "$ACTUAL_OUT")" || exit 1
 
 echo "" >&2
-echo ">>> Reviewer: ${ACTUAL}" >&2
 echo ">>> Review saved to: ${REPORT}" >&2
+# 实际答上的审查人交给要它的调用方（MCP 的审查工具），不往 stderr 加行：没配换人时输出和换人之前逐字一样
+if [[ -n "${QQ_REVIEW_RESULT_FILE:-}" ]]; then
+  printf '%s\n' "$ACTUAL" > "$QQ_REVIEW_RESULT_FILE" || true
+fi
 
 # 审查真跑完了才立审查门（按会话 id；见 platform/detect.sh 的 qq_review_gate_open）。
 # 带上技能实际跑的流程：技能参数选了 prototype-loop 而配置是重审核时，门照它不立

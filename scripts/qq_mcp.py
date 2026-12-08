@@ -4,8 +4,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
+import tempfile
 import traceback
 from datetime import datetime, timezone
 from pathlib import Path
@@ -60,14 +60,14 @@ class BridgeAdapter(Protocol):
 
 
 # 审查人取值（review.sh 的第二个参数）。codex 在 Codex 没装或额度用完时按 review.fallback 往下换，
-# 结果里的 reviewer 是实际审的那一位（review.sh 在 stderr 打的 ">>> Reviewer: <名>"）
+# 结果里的 reviewer 是实际答上的那一位：review.sh 审成时把它写进 QQ_REVIEW_RESULT_FILE 指的文件
+# （不从 stderr 里认：那里还混着 codex 回显的提示词和 Neon 命令自己的输出）
 REVIEWERS = ("claude", "codex", "neon")
 REVIEWER_DESCRIPTION = (
     "Which reviewer to use. codex moves down review.fallback (e.g. [neon, claude]) when Codex is not installed "
     "or out of usage; neon runs review.neon_command from the user or worktree qq config. "
     "The result's reviewer field names the one that actually reviewed."
 )
-REVIEWER_LINE = re.compile(r"^>>> Reviewer: (\w+)", re.M)
 
 
 GENERIC_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
@@ -378,8 +378,19 @@ class GenericScriptBridge:
         if reviewer not in REVIEWERS:
             raise BridgeError("INVALID_ARGUMENT", f"reviewer must be one of {', '.join(REVIEWERS)}, got {reviewer!r}")
         script = self.review_script()
-        # 经 bash 跑：Windows 上直接执行 .sh 是 WinError 193
-        result = run_command(["bash", str(script), kind, reviewer, *args], cwd=project_dir, timeout_sec=600)
+        handle, result_path = tempfile.mkstemp(prefix="qq-review-result.")
+        os.close(handle)
+        try:
+            # 经 bash 跑：Windows 上直接执行 .sh 是 WinError 193
+            result = run_command(
+                ["bash", str(script), kind, reviewer, *args],
+                cwd=project_dir,
+                timeout_sec=600,
+                env={**os.environ, "QQ_REVIEW_RESULT_FILE": result_path},
+            )
+            answered = Path(result_path).read_text(encoding="utf-8").strip()
+        finally:
+            Path(result_path).unlink(missing_ok=True)
         ok = result.returncode == 0
         if ok:
             lines = [line for line in result.stdout.splitlines() if line.strip()]
@@ -387,11 +398,10 @@ class GenericScriptBridge:
         else:
             lines = [line for line in (result.stderr or result.stdout).splitlines() if line.strip()]
             message = f"{kind} review ({reviewer}) exited {result.returncode}" + (f": {lines[-1]}" if lines else "")
-        ran = REVIEWER_LINE.findall(result.stderr or "")
         return {
             "ok": ok,
             "message": message,
-            "reviewer": ran[-1] if ran else reviewer,
+            "reviewer": answered if ok and answered in REVIEWERS else reviewer,
             "requestedReviewer": reviewer,
             "stdout": result.stdout,
             "stderr": result.stderr,

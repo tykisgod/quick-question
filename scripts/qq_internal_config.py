@@ -5,6 +5,8 @@ import argparse
 import json
 import os
 import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, NoReturn
@@ -55,7 +57,9 @@ WORKFLOWS = ("heavy-review", "prototype-loop")
 # 分层（后面的覆盖前面的）：qq.yaml < 用户级配置（QQ_USER_CONFIG，默认 ~/.config/qq/local.yaml；一台机器配一次，
 # 所有项目和工作区都生效）< 环境变量 QQ_REVIEW_* < .qq/local.yaml。
 # neon_command 是一条会被执行的本地命令：进仓库的 qq.yaml 里写的一律不认（谁都能往仓库里提交），
-# 只认用户级配置、.qq/local.yaml 和环境变量。
+# .qq/local.yaml 被 git 跟踪（提交进了仓库）时它里面的也不认，只认用户级配置、没进仓库的 .qq/local.yaml 和环境变量。
+# 它是「一条命令加参数」：按 shell 的词法拆开（引号、反斜杠转义、# 注释），不经 shell 执行，
+# 管道、重定向、; & 这类 shell 写法不支持（出警告、不认）。
 # 这一段的坏值只出警告、跳过那一层，不抛 ConfigError：用户级配置被这台机器上每个项目里装的 qq（版本各不相同）共读，
 # 新版本加的键或审查人到了旧版本那里报错，会让旧项目的 qq-config 整个失效。
 REVIEW_FALLBACK_REVIEWERS = ("neon", "claude")
@@ -706,6 +710,72 @@ def _review_text(key: str, value: Any, where: str, warnings: list[str]) -> str |
     return text
 
 
+# 不经 shell 执行，这些 shell 运算符写进 neon_command 只会被当成普通参数：出警告、不认
+_SHELL_OPERATOR_CHARS = set("();<>|&")
+
+
+def _strip_shell_comment(text: str) -> str:
+    """照 shell 去掉注释：引号外、在词首的 # 起到行尾（shlex 的 comments 连词中间的 # 也当注释，和 shell 不一样）。"""
+    quote = ""
+    escaped = False
+    at_word_start = True
+    for index, char in enumerate(text):
+        if escaped:
+            escaped = False
+        elif quote:
+            if char == quote:
+                quote = ""
+            elif char == "\\" and quote == '"':
+                escaped = True
+            continue
+        elif char == "\\":
+            escaped = True
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and at_word_start:
+            return text[:index]
+        at_word_start = char.isspace() and not escaped
+    return text
+
+
+def _neon_argv(text: str, where: str, warnings: list[str]) -> list[str] | None:
+    """把 neon_command 按 shell 词法拆成参数列表（词首的 # 起是注释，词首的 ~ 展开成家目录）；拆不了或带 shell 写法时返回 None。"""
+    try:
+        command = _strip_shell_comment(text)
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        tokens = list(lexer)
+        argv = shlex.split(command)
+    except ValueError as exc:
+        warnings.append(f"{where}: key 'review.neon_command': cannot split it into arguments ({exc}); ignored")
+        return None
+    operators = [token for token in tokens if token and set(token) <= _SHELL_OPERATOR_CHARS]
+    if operators:
+        warnings.append(
+            f"{where}: key 'review.neon_command': must be one command with its arguments; shell syntax such as "
+            f"{' '.join(dict.fromkeys(operators))} is not supported; ignored"
+        )
+        return None
+    if not argv:
+        return None
+    return [os.path.expanduser(arg) if arg.startswith("~") else arg for arg in argv]
+
+
+def _git_tracks(project_dir: Path, relative: str) -> bool:
+    """这个文件是不是被 git 跟踪（提交进了仓库，或已暂存）。不是 git 仓库、没装 git 都算没跟踪。"""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(project_dir), "ls-files", "--error-unmatch", "--", relative],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def resolve_review_config(
     project_dir: Path,
     shared: dict[str, Any] | None = None,
@@ -740,6 +810,7 @@ def resolve_review_config(
     ]
     result: dict[str, Any] = {"fallback": [], "neon_command": "", "claude_model": "", "claude_effort": ""}
     sources = {key: "" for key in result}
+    neon_argv: list[str] = []
     for source, where, section in layers:
         if section is None or section == {}:
             continue
@@ -754,14 +825,21 @@ def resolve_review_config(
             text = _review_text(key, section.get(key), where, warnings)
             if text is None:
                 continue
-            if key == "neon_command" and source == "qq_yaml":
-                warnings.append(
-                    f"{where}: key 'review.neon_command' is ignored in qq.yaml, which is committed to the repository; "
-                    f"set it in {user_path}, .qq/local.yaml or QQ_REVIEW_NEON_COMMAND"
-                )
-                continue
+            if key == "neon_command":
+                committed = source == "qq_yaml" or (source == "qq_local_yaml" and _git_tracks(project_dir, ".qq/local.yaml"))
+                if committed:
+                    warnings.append(
+                        f"{where}: key 'review.neon_command' is ignored there, since that file is committed to the "
+                        f"repository; set it in {user_path}, an uncommitted .qq/local.yaml or QQ_REVIEW_NEON_COMMAND"
+                    )
+                    continue
+                argv = _neon_argv(text, where, warnings)
+                if argv is None:
+                    continue
+                neon_argv = argv
             result[key] = text
             sources[key] = source
+    result["neon_argv"] = neon_argv
     result["sources"] = sources
     result["user_config_path"] = str(user_path)
     result["warnings"] = warnings
@@ -1159,7 +1237,8 @@ def main() -> int:
     skill_parser.add_argument("skill", help="Skill id")
     skill_parser.add_argument("--project", default=".", help="Project root (defaults to cwd)")
 
-    # 审查脚本（review.sh）读换人设置用：一行一个 key=value，fallback 的各审查人用空格隔开，warning 可以有多行
+    # 审查脚本（review.sh）读换人设置用：一行一个 key=value，fallback 的各审查人用空格隔开；
+    # neon_arg 是 neon_command 拆好的参数，一个一行；warning 可以有多行
     review_parser = subparsers.add_parser("review", help="Print the review settings as key=value lines (for review.sh)")
     review_parser.add_argument("--project", default=".", help="Project root (defaults to cwd)")
 
@@ -1172,6 +1251,8 @@ def main() -> int:
             print(f"fallback={' '.join(review['fallback'])}")
             for key in REVIEW_TEXT_KEYS:
                 print(f"{key}={review[key]}")
+            for arg in review["neon_argv"]:
+                print(f"neon_arg={arg}")
             for warning in review["warnings"]:
                 print(f"warning={warning}")
             return 0

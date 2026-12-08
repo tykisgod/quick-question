@@ -144,11 +144,17 @@ qq_codex_resolve_effort() {
   fi
 }
 
-# codex 报额度用完时的原文是一行「You've hit your usage limit. … or try again at <时刻>.」（也有大写的「Try again at」），
-# 照它认：同一行里既有 usage limit 又有 try again at，不分大小写。审查人换人（review.sh）只认这一种。
+# codex 报额度用完时，stderr 末尾是它自己打的一行报错：
+#   ERROR: You’ve hit your usage limit. Visit … or try again at Dec 10th, 2026 4:03 AM.
+# （撇号是 U+2019；也见过大写的「Try again at」）。只认这种行：行首 ERROR:、同一行里既有 usage limit 又有 try again at，
+# 不分大小写，而且只看 stderr 最后 QQ_CODEX_ERROR_TAIL 行。codex 的 stderr 开头会原样回显整份提示词，中间还有它跑的命令和
+# 命令输出：扫整份会把提示词里、读到的文件里恰好带这两个词的行当成额度用完，别的报错也被换人。
 # 不用管道：调用方开着 pipefail，grep -q 认到就提前退出，上游会吃 SIGPIPE、整条管道判成失败。
+QQ_CODEX_ERROR_TAIL=20
 qq_codex_usage_limit_hit() {
-  grep -qsiE 'usage limit.*try again at|try again at.*usage limit' "$@"
+  local tail_text
+  tail_text="$(tail -n "$QQ_CODEX_ERROR_TAIL" "$1" 2>/dev/null)" || return 1
+  grep -qiE '^ERROR:(.*usage limit.*try again at|.*try again at.*usage limit)' <<< "$tail_text"
 }
 
 # 跑一次 codex exec：提示词从文件走 stdin；stdout（审查结论）实时上终端并写进 out-file；
@@ -180,7 +186,7 @@ qq_codex_run() {
     echo ">>> The usual cause is an outdated CLI ($(codex --version 2>/dev/null | head -1)) that predates the model;" >&2
     echo ">>> the desktop app may already bundle a newer one. Update: npm i -g @openai/codex@latest" >&2
   fi
-  if (( codex_status != 0 )) && qq_codex_usage_limit_hit "$err_file" "$out_file"; then
+  if (( codex_status != 0 )) && qq_codex_usage_limit_hit "$err_file"; then
     QQ_CODEX_USAGE_LIMIT=1
   fi
   rm -f "$err_file"
