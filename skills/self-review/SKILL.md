@@ -28,17 +28,17 @@ Dispatch a subagent (`subagent_type: "general-purpose"`, `model: "opus"`) with a
    - **Omissions** — are there related files that should have been updated but were missed
    - **Redundancy** — unnecessary blank lines, duplicate content
    - **Naming** — are renamed symbols/paths consistent everywhere
-4. Required output format: classify each finding as `[Critical]`, `[Moderate]`, or `[Suggestion]` with file path, line number, and explanation. `[Critical]` is only for a red line: the change makes a command, hook, or skill crash or hang, loses or corrupts saved or persisted data, leaves a feature unusable, or does the opposite of what the user decided
+4. Required output format: classify each finding as `[Critical]`, `[Moderate]`, or `[Suggestion]` with file path, line number, and explanation. `[Critical]` is only for a red line: the change makes a command, hook, or skill crash or hang, loses or corrupts saved or persisted data, leaves a core feature unusable, or does the opposite of what the user decided
 
 #### b. Fix confirmed issues
 
-- For each `[Critical]` issue (a red line; one that is none is handled as `[Moderate]`): fix immediately, then prove the fix by running it, not by reviewing it again: a check that fails before the fix and passes after it (a test, or the self-test that covers the file), plus one real run of what the file drives (the command, hook, or script) with what you saw
+- For each `[Critical]` issue (a red line; one that is none is handled as `[Moderate]`): fix immediately, and prove the fix by running it, not by reviewing it again: before fixing, run a check that fails on the unfixed file (a test, or the self-test that covers it); after the fix, run the same check again: it passes. Then run what the file drives once for real (the command, hook, or script) and note what you saw. When no check can catch it, say so: the real run is the proof
 - For each `[Moderate]` issue: fix at discretion
 - `[Suggestion]` items: note but do not fix unless trivial
 
 #### c. Fix check (riskiest files only)
 
-Only when a fixed `[Critical]` sits in a save or persisted format, payments, or code that can lose or corrupt user data: dispatch the review subagent once more with only the fixed files and the fixed findings, asking only whether each one is now fixed, with no new findings. It is not a new round, and it runs once: a fix it shows wrong is fixed again and proven as in b, without another check.
+Only when a fixed `[Critical]` sits in a save format, payments, or code that can lose or corrupt user data: dispatch the review subagent once more with only the fixed files and the fixed findings, asking only whether each one is now fixed, with no new findings. It is not a new round, and it runs once: a fix it shows wrong is fixed again and proven as in b, without another check.
 
 #### d. Close the round
 

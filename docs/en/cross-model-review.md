@@ -16,7 +16,7 @@ The cross-model review (`/qq:codex-code-review`) runs one round per block of wor
 6. The gate unlocks once ALL verification subagents complete
 7. Confirmed critical issues are fixed; over-engineered suggestions get simpler alternatives
 8. Each red-line fix is proven by running it, not by another review: a test that fails on the code before the fix and passes after it, plus one real run of the fixed path
-9. Only fixes in save or persisted formats, payments, or code that can lose or corrupt user data go back to the reviewer once: the same script on just the fixed files, asking only whether each fix is right. It raises no new findings and is not a new round
+9. Only fixes in save formats, payments, or code that can lose or corrupt user data go back to the reviewer once: the same script on just the fixed files, asking only whether each fix is right. It raises no new findings and is not a new round
 
 ```mermaid
 flowchart TD

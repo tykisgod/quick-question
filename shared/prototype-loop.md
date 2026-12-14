@@ -5,7 +5,7 @@ qq has two workflows, picked by the `workflow` config key:
 - **`heavy-review`** (Heavy Review, the default): every skill runs as its own file describes: a post-design review, a review of every plan, per-phase review subagents, and a code review whose findings are each verified by a subagent behind the review gate.
 - **`prototype-loop`** (Prototype Loop): the rules below. The user approves a numbered acceptance checklist, every slice of work starts with a failing check, the main agent verifies the review findings itself, and an agent that did not do the work checks the checklist at the end.
 
-Both review each block of work in one round: `[Critical]` means a red line, a red-line fix is proven by a test and a real run instead of another round, and only fixes in the riskiest code get one fix check (the code review skills' steps d and e).
+Both review each block of work in one round: `[Critical]` means a red line, a red-line fix is proven by a test and a real run, not by another round, and only fixes in the riskiest code get one fix check (the code review skills' steps d and e).
 
 This is not `work_mode: prototype`. That work mode skips design and plan; the prototype loop keeps both but makes them short, and changes how review and execution run.
 
@@ -77,7 +77,7 @@ Every checklist item is covered by a slice or sits under "Not doing" with the us
 
 Send the plan to review (one round of `/qq:codex-plan-review` or `/qq:claude-plan-review`) only when it touches save data or another persisted format, threading, or a public interface other modules call: those are hard to undo. Otherwise hand off straight to `/qq:execute`. With `--auto`, either way run the `pipeline-advance` of `/qq:plan` §6 (with `--plan-doc` and `--design-doc`) naming the review skill or `/qq:execute` as `--next-skill`, then invoke it with `--auto`.
 
-**Plan review skills** under this workflow: one round, with `--workflow prototype-loop` passed to the review script so it opens no review gate. Verify the Critical and Moderate findings yourself against the plan and the code, fix the confirmed ones (a revision in the riskiest parts gets the skill's one fix check, step 2e, with `--workflow prototype-loop` too; verify its answer yourself), and hand off to `/qq:execute` without a second round.
+**Plan review skills** under this workflow: one round, with `--workflow prototype-loop` passed to the review script so it opens no review gate. Verify the Critical and Moderate findings yourself against the plan and the code, fix the confirmed ones (a revision in the riskiest parts gets the skill's one fix check, step 2e, with `--workflow prototype-loop` too; check its answer yourself, and if the project re-enabled `review_gate`, clear the gate the check opened with the skill's Clean Up Gate command once you have), and hand off to `/qq:execute` without a second round.
 
 ## Execute
 
@@ -99,9 +99,9 @@ When all slices are done and the work has a write-back list, merge it into the s
 
 1. Run the review script once, with the same scope selection and `--spec` rules as the skill, plus `--workflow prototype-loop` so it opens no review gate whatever the config says.
 2. Verify each Critical and Moderate finding, and each Missing, Wrong and Unrequested `[Spec]` item, yourself against the code. Present the verdicts.
-3. Fix the confirmed ones under the skill's fix rules (`[Critical]` means a red line; protections, added restrictions and scope cuts stay the user's call), then run the checks that cover the fixed code. Prove each red-line fix, and in the riskiest code run the one fix check, as the skill's steps d and e say (the check with `--workflow prototype-loop` too; verify its answer yourself). No second round.
-4. Record the review so `/qq:go` stops recommending it: `qq-run-record.py record --project . --stage review_gate --command "/qq:<this skill>" --status verified --state-only`.
-5. If this review finishes the plan's work, run the closeout below. Then hand off to `/qq:test`; with `--auto`, `pipeline-advance` to it and invoke `/qq:test --auto`.
+3. Fix the confirmed ones under the skill's fix rules (`[Critical]` means a red line; protections, added restrictions and scope cuts stay the user's call), then run the checks that cover the fixed code. Prove each red-line fix by running it: a test that fails on the unfixed code and passes after the fix, and one real run of the fixed path (when no check can catch how it looks or feels, the real run with a capture is the proof). In the riskiest code run the one fix check as the skill's step e says, with `--workflow prototype-loop` too, and check its answer yourself; if the project re-enabled `review_gate`, the check opens the gate again: once you have checked the answer, clear it with the step-4 command (`--status failed` while a fix still has to be redone, run again with `verified` once it is proven; write a verifier count to the gate only when you dispatch verifiers). No second round.
+4. Record how the review ended with the skill's Clean Up Gate command, one Bash call that also clears a gate the project re-enabled: `qq-run-record.py record --project . --stage review_gate --command "/qq:<this skill>" --status verified --state-only` only when no red line is still open, so `/qq:go` stops recommending the review; otherwise `--status failed` with a `--summary` naming each open red line and the proof it still lacks.
+5. With a red line still open, stop as the skill's Handoff says: no `/qq:test`, and under `--auto` clear the pipeline. Otherwise, if this review finishes the plan's work, run the closeout below; then hand off to `/qq:test`; with `--auto`, `pipeline-advance` to it and invoke `/qq:test --auto`.
 
 ## Closeout
 

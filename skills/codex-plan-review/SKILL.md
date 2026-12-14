@@ -69,7 +69,7 @@ fi
 - Present a summary of changes to the user after editing
 
 #### 2e. Fix Check (riskiest parts only)
-Only when a revised red line is about a save or persisted format, payments, or anything that can lose or corrupt user or player data: run the review script once more on the document, with a custom prompt (its second argument) that quotes those findings, names the sections you revised, and asks only whether each one is now fixed, reporting nothing else (the sections the script appends included). It is not a new round, and it runs once. It opens the review gate again: when it says a revision is still wrong, verify that answer as in 2c (write the verifier count to the gate), then revise again, without another check; when it confirms every revision, there is nothing to verify.
+Only when a revised red line is about a save format, payments, or anything that can lose or corrupt user or player data: run the review script once more on the document, with a custom prompt (its second argument) that quotes those findings, names the sections you revised, and asks only whether each one is now fixed, reporting nothing else (the sections the script appends included). Before running it, copy this round's report to the same name with `_round` after the document's name (`<filename>_round_review.md`, or `<filename>_round_neon_review.md` / `<filename>_round_claude_review.md` after a fallback): the check writes over the report, and the copy keeps this round's findings (its name still ends in `_review.md`, so step 1's last-resort pick skips it). It is not a new round, and it runs once. It opens the review gate again: when it confirms every revision, there is nothing to verify; only the revisions it says are still wrong are verified, as in 2c (write the verifier count to the gate), then revised again, without another check.
 
 #### 2f. Close the Round
 - No confirmed `[Critical]` is still open (each one revised, moved to the "Needs the user's decision" list, or rejected) → output "Review passed"
@@ -77,10 +77,10 @@ Only when a revised red line is about a save or persisted format, payments, or a
 - Otherwise → output the final status, naming each `[Critical]` still open
 
 ### 3. Clean Up Gate
-After the review round ends (the fix check included, for any reason), clean up the gate marker:
+After the review round ends (the fix check included, for any reason), clean up the gate and its `.announce` marker in one Bash call:
 ```bash
 source "${CLAUDE_PLUGIN_ROOT}/scripts/platform/detect.sh"
-if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
+if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID" "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID.announce"; fi
 ```
 
 ## Handoff

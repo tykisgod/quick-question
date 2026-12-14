@@ -9245,10 +9245,20 @@ must = [
     # 一块只审一轮：严重只认红线；红线修完靠先红后绿的测试加真跑证明，不再交一轮审查；只有最要命的三类修完让审查人只看一次
     (section(large, "Proving a fix"), "A review round is not followed by another round.", "large-work.md §Proving a fix no longer stops at one review round"),
     (section(large, "Proving a fix"), "run it on the unfixed code: it must fail on its assertion", "large-work.md §Proving a fix no longer asks for a test that is red before the fix"),
-    (section(large, "Proving a fix"), "**A real run.**", "large-work.md §Proving a fix no longer asks for a real run of the fixed path"),
-    (section(large, "Proving a fix"), "Only fixes in a save or persisted format, payments, or code that can lose or corrupt user or player data go back to the reviewer, once",
+    (section(large, "Proving a fix"), "Fix, and run it again: it passes.", "large-work.md §Proving a fix no longer runs the same test green after the fix"),
+    (section(large, "Proving a fix"), "Run the fixed path once the way a user meets it", "large-work.md §Proving a fix no longer asks for a real run of the fixed path"),
+    (section(large, "Proving a fix"), "Only fixes in a save format, payments, or code that can lose or corrupt user or player data go back to the reviewer, once",
      "large-work.md §Proving a fix sends more than the riskiest fixes back to the reviewer"),
+    (section(large, "Proving a fix"), "The check counts only once you have its report", "large-work.md fix check counts without a report"),
+    (section(large, "Proving a fix"), "only the fixes it says are still wrong are verified", "large-work.md verifies a fix check that found nothing wrong"),
     (section(large, "Proving a fix"), "The check is not a new round and runs once.", "large-work.md fix check is no longer a single look that is not a round"),
+    (section(loop, "Code review"), "a test that fails on the unfixed code", "prototype-loop §Code review no longer proves a fix with a test red on the unfixed code"),
+    (section(loop, "Code review"), "passes after the fix", "prototype-loop §Code review no longer runs the same test green after the fix"),
+    (section(loop, "Code review"), "one real run of the fixed path", "prototype-loop §Code review no longer asks for a real run of the fixed path"),
+    (section(loop, "Code review"), "--status verified --state-only` only when no red line is still open", "prototype-loop §Code review records verified with a red line still open"),
+    (section(read("skills/self-review/SKILL.md") or "", "Steps"), "run a check that fails on the unfixed file", "self-review no longer proves a fix with a check red on the unfixed file"),
+    (section(read("skills/self-review/SKILL.md") or "", "Steps"), "run the same check again: it passes", "self-review no longer runs the same check green after the fix"),
+    (section(read("skills/self-review/SKILL.md") or "", "Steps"), "Then run what the file drives once for real", "self-review no longer asks for a real run"),
     (section(large, "Review prompt additions"), "**Critical only when**: the red lines", "large-work.md lets a block's Critical go beyond the red lines"),
 ]
 for rel in ("skills/codex-code-review/SKILL.md", "skills/claude-code-review/SKILL.md"):
@@ -9258,9 +9268,12 @@ for rel in ("skills/codex-code-review/SKILL.md", "skills/claude-code-review/SKIL
         (flow, "**`[Critical]` means a red line, nothing else:**", f"{rel}: Critical is not limited to the red lines"),
         (flow, "before fixing, write a test that reproduces the finding and run it on the unfixed code: it must fail on its assertion",
          f"{rel}: a red-line fix is no longer proven by a test that is red before it"),
+        (flow, "after the fix it passes", f"{rel}: a red-line fix no longer runs the same test green after the fix"),
         (flow, "Then run the fixed path once for real", f"{rel}: a red-line fix is no longer proven by a real run"),
-        (flow, "Only when a fixed red line sits in a save or persisted format, payments, or code that can lose or corrupt user or player data",
+        (flow, "the real run, with a capture of what you saw, is the proof", f"{rel}: a finding no check can catch has no proof path"),
+        (flow, "Only when a fixed red line sits in a save format, payments, or code that can lose or corrupt user or player data",
          f"{rel}: the fix check is not limited to the riskiest code"),
+        (flow, "The check counts only once you have its report", f"{rel}: a fix check counts without a report"),
         (flow, "It is not a new round, and it runs once.", f"{rel}: the fix check is no longer a single look that is not a round"),
     ]
 for rel in ("skills/codex-plan-review/SKILL.md", "skills/claude-plan-review/SKILL.md"):
@@ -9268,22 +9281,79 @@ for rel in ("skills/codex-plan-review/SKILL.md", "skills/claude-plan-review/SKIL
     must += [
         (flow, "don't send the revised document back for another round", f"{rel}: the plan review runs more than one round"),
         (flow, "**`[Critical]` means a red line, nothing else:**", f"{rel}: Critical is not limited to the red lines"),
-        (flow, "Only when a revised red line is about a save or persisted format, payments, or anything that can lose or corrupt user or player data",
+        (flow, "Only when a revised red line is about a save format, payments, or anything that can lose or corrupt user or player data",
          f"{rel}: the fix check is not limited to the riskiest parts"),
+        (flow, "copy this round's report to the same name with `_round`", f"{rel}: the fix check overwrites the round's report"),
     ]
 for text, needle, why in must:
     if needle not in text:
         problems.append(why)
-# 引人反复审的说法不许回来（这几份里没有只出现在禁止句里的）
-LOOP_WORDS = ("Round N/5", "5 rounds", "loops until", "loop until", "loop automatically", "two consecutive rounds",
-              "one more round", "rounds 2+", "round-2", "round 2 onward", "re-review loop")
+# 引人反复审的说法不许回来：按读者看到的句子查（HTML 注释去掉；段落里的软换行并成一行，空白归一；列表项、标题、
+# 围栏、表格行各起一段；句号和「→」处断句），查肯定式的继续审查指令和轮数计数器。同一句里有否定词
+# （no、not、never、without、nor、…n't）的是禁止句，放行：「no re-review loop」「don't start a second round」。
+LOOP_PATTERNS = (
+    r"\bround\s+(?:\d+|n)\s*/\s*(?:\d+|n)\b",          # Round 1/5、Round N/5
+    r"\b\d+\s+rounds\b",                               # 5 rounds
+    r"\bloops?\s+(?:until|automatically)\b",
+    r"\buntil\s+(?:solid|clean|no\s+critical)\b",
+    r"\b(?:two|2)\s+consecutive\s+rounds\b",
+    r"\b(?:one\s+more|another|next|second)\s+(?:review\s+)?round\b",
+    r"\bback\s+to\s+2?a\)",
+    r"\brounds?\s*2\s*\+|\bround[-\s]2\b|\bround\s+two\b",
+    r"\bre-?run\s+(?:the\s+)?(?:subagent\s+)?review\b",
+    r"\bre-?review\s+loop\b",
+)
+NEGATION = re.compile(r"\b(?:no|not|never|without|nor)\b|n['’]t\b")
+UNIT_START = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s|#{1,6}\s|`{3,}|~{3,}|\|")
+def loop_sentences(text):
+    text = re.sub(r"<!--.*?-->", " ", text, flags=re.S)
+    units, cur = [], []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or (cur and UNIT_START.match(s)):
+            if cur:
+                units.append(" ".join(cur))
+            cur = []
+        if s:
+            cur.append(s)
+    if cur:
+        units.append(" ".join(cur))
+    out = []
+    for u in units:
+        out += [x for x in re.split(r"(?<=[.!?])\s+|\s+→\s+", re.sub(r"\s+", " ", u)) if x]
+    return out
+def loop_directives(text):
+    found = []
+    for s in loop_sentences(text):
+        low = s.lower()
+        if NEGATION.search(low):
+            continue
+        if any(re.search(pat, low) for pat in LOOP_PATTERNS):
+            found.append(s)
+    return found
+LOOP_SELFTEST = [   # (正文, 该不该报)
+    ("If this round had `[Critical]` issues fixed → start next round (back to a)", True),
+    ("- If this round had issues fixed → start the next round (back to 2a)", True),
+    ("Output `=== Round 1/5 ===` at the start of each round.", True),
+    ("Re-run the subagent review after revisions. Loop\n   until SOLID or the user explicitly accepts the gaps.", True),
+    ("Stop when 5 rounds are completed.", True),
+    ("Two consecutive rounds raised nothing new: end.", True),
+    ("Run the verified, verify and stop; no re-review loop.", False),
+    ("<!-- was: Loop until SOLID; Round 1/5 -->\nOne round per document.", False),
+    ("Don't re-run the review on the revised document.", False),
+    ("No second round.", False),
+    ("A review round is not followed by another round.", False),
+    ("- one item ends here\n- start the next round when a Critical was fixed", True),
+]
+if sys.argv[2:] == ["--loop-selftest"]:
+    bad = [f"{text!r}: {'missed' if want else 'flagged'}" for text, want in LOOP_SELFTEST if bool(loop_directives(text)) != want]
+    print("\n".join(bad))
+    sys.exit(1 if bad else 0)
 for rel in ("skills/codex-code-review/SKILL.md", "skills/claude-code-review/SKILL.md", "skills/codex-plan-review/SKILL.md",
             "skills/claude-plan-review/SKILL.md", "skills/self-review/SKILL.md", "skills/post-design-review/SKILL.md",
             "skills/design/SKILL.md", "shared/large-work.md", "shared/prototype-loop.md"):
-    low = (read(rel) or "").lower()
-    for w in LOOP_WORDS:
-        if w.lower() in low:
-            problems.append(f"{rel} still says '{w}': review is one round per block")
+    for s in loop_directives(read(rel) or ""):
+        problems.append(f"{rel} still tells the agent to review again: {s[:120]}")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)
@@ -9293,12 +9363,56 @@ if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" --selftest 2>&1)"; then
 else
   while IFS= read -r line; do fail "guides: Markdown reading: $line"; done <<< "$SG_OUT"
 fi
+if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" --loop-selftest 2>&1)"; then
+  pass "guides: the loop-wording check flags continue-review directives and round counters (soft-wrapped or after the one-round statement) and lets forbidding sentences and HTML comments through"
+else
+  while IFS= read -r line; do fail "guides: loop-wording check: $line"; done <<< "$SG_OUT"
+fi
 if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" 2>&1)"; then
   pass "guides: asking-the-user, choice-pages, large-work and spec-sync have their sections; design, plan, execute, both code reviews, record, doc-drift, doc-sync, prototype-loop, user-decisions and spec-sync link them at the step that uses them"
   pass "guides: prototype-loop still reviews plans only when hard to undo and code once; slices read the spec and merge back before review; closeout checks new tests, write-back and question log above the small line; heavy-review gets none of these checks"
   pass "guides: every review is one round per block: Critical only for red lines, red-line fixes proven by a red-then-green test and a real run, one fix check only for save formats, payments and data loss, no round counters or loop wording"
 else
   while IFS= read -r line; do fail "guides: $line"; done <<< "$SG_OUT"
+fi
+# 改坏和排版对照共用的替换：先找逐字原文；找不到就把原文里的每段空白当成「任意空白」再找一次，
+# 正文正常重新排版（逗号后换行、缩进变了）以后，坏例照样找得到原文，不会报「found nothing to change」
+cat > "$SG_TMP/replace.py" <<'PY'
+import re, sys
+def span(t, old):
+    i = t.find(old)
+    if i >= 0:
+        return i, i + len(old)
+    parts = old.split()
+    if not parts:
+        return None
+    pat = r"\s+".join(re.escape(x) for x in parts)
+    if old[:1].isspace():
+        pat = r"\s+" + pat
+    if old[-1:].isspace():
+        pat += r"\s+"
+    m = re.search(pat, t)
+    return (m.start(), m.end()) if m else None
+if sys.argv[1:] == ["--selftest"]:
+    ok = (span("One round: review,\n  verify, revise.", "One round: review, verify, revise.") == (0, 36)
+          and span("a b", "a  c") is None and span("x\n## H\n", "\n## H\n") == (1, 7))
+    sys.exit(0 if ok else 1)
+p, pairs = sys.argv[1], sys.argv[2:]
+try:
+    t = open(p, encoding="utf-8").read()
+except OSError:
+    sys.exit(1)
+for old, new in zip(pairs[::2], pairs[1::2]):
+    s = span(t, old)
+    if s is None:
+        sys.exit(1)
+    t = t[:s[0]] + new + t[s[1]:]
+open(p, "w", encoding="utf-8").write(t)
+PY
+if $QQ_PY "$SG_TMP/replace.py" --selftest; then
+  pass "guides: broken copies find their original text across a normal re-wrap (line break or indent instead of a space)"
+else
+  fail "guides: the replacement for broken copies does not tolerate a re-wrapped original"
 fi
 # 改坏的拷贝：sg_mutant <说明> <文件> <原文> <换成>，检查必须报红
 SG_MUT_OK=1
@@ -9308,20 +9422,7 @@ sg_mutant() {
     fail "guides: could not copy shared/ and skills/ for mutation '$1'"; SG_MUT_OK=0; return
   fi
   local name="$1" file="$2"; shift 2
-  if ! $QQ_PY - "$SG_TMP/m/$file" "$@" <<'PY'
-import sys
-p, pairs = sys.argv[1], sys.argv[2:]
-try:
-    t = open(p, encoding="utf-8").read()
-except OSError:
-    sys.exit(1)
-for old, new in zip(pairs[::2], pairs[1::2]):
-    if old not in t:
-        sys.exit(1)
-    t = t.replace(old, new, 1)
-open(p, "w", encoding="utf-8").write(t)
-PY
-  then
+  if ! $QQ_PY "$SG_TMP/replace.py" "$SG_TMP/m/$file" "$@"; then
     fail "guides: mutation '$name' found nothing to change in $file"; SG_MUT_OK=0; return
   fi
   if $QQ_PY "$SG_TMP/check.py" "$SG_TMP/m" >/dev/null 2>&1; then
@@ -9352,9 +9453,18 @@ sg_mutant "the merge-back checklist item without its workflow" shared/spec-sync.
 sg_mutant "a broken reference between the guides" skills/record/reference/choice-pages.md "§Writing the question" "§Writing questions"
 sg_mutant "a second code review round brought back" skills/codex-code-review/SKILL.md "don't start a second round" "start the next round when a Critical was fixed"
 sg_mutant "a fix proven without a red test" skills/claude-code-review/SKILL.md "run it on the unfixed code: it must fail on its assertion" "run it"
-sg_mutant "every fix sent back to the reviewer" shared/large-work.md "Only fixes in a save or persisted format, payments, or code that can lose or corrupt user or player data go back" "Every fix goes back"
+sg_mutant "every fix sent back to the reviewer" shared/large-work.md "Only fixes in a save format, payments, or code that can lose or corrupt user or player data go back" "Every fix goes back"
 sg_mutant "a round counter brought back" skills/claude-plan-review/SKILL.md "One round: review, verify, revise." "Print \`=== Round N/5 ===\` at the start of each round."
 sg_mutant "a re-review loop brought back to the design review" skills/post-design-review/SKILL.md "Don't re-run the review on the revised document" "Re-run the review on the revised document. Loop until SOLID"
+sg_mutant "a continue-review directive added, the one-round statement kept" skills/codex-code-review/SKILL.md $'#### f. Close the Round\n' $'#### f. Close the Round\n- A `[Critical]` was fixed this round → start the next round (back to a)\n'
+sg_mutant "a Round 1/5 counter" skills/self-review/SKILL.md $'### 2. Review Round\n' $'### 2. Review Round\n\nOutput `=== Round 1/5 ===` at the start of each round.\n'
+sg_mutant "Loop until SOLID broken over two lines" skills/post-design-review/SKILL.md "so \`/qq:plan\` sees it." "so \`/qq:plan\` sees it. Loop"$'\n'"   until SOLID or the user explicitly accepts the gaps."
+sg_mutant "the green half of the fix's test deleted" skills/claude-code-review/SKILL.md "; after the fix it passes" ""
+sg_mutant "large-work's run of the same test after the fix deleted" shared/large-work.md "Fix, and run it again: it passes. " ""
+sg_mutant "the real run replaced under its heading" shared/large-work.md "Run the fixed path once the way a user meets it (the game in the editor or a build, the command or tool itself), and note what you did and what you saw." "Skip the real run."
+sg_mutant "self-review's proof deleted" skills/self-review/SKILL.md "fix immediately, and prove the fix by running it, not by reviewing it again: before fixing, run a check that fails on the unfixed file (a test, or the self-test that covers it); after the fix, run the same check again: it passes. Then run what the file drives once for real (the command, hook, or script) and note what you saw. When no check can catch it, say so: the real run is the proof" "fix immediately"
+sg_mutant "prototype-loop's proof deleted" shared/prototype-loop.md "Prove each red-line fix by running it: a test that fails on the unfixed code and passes after the fix, and one real run of the fixed path (when no check can catch how it looks or feels, the real run with a capture is the proof). " ""
+sg_mutant "verified recorded with a red line open under prototype-loop" shared/prototype-loop.md "--status verified --state-only\` only when no red line is still open" "--status verified --state-only\`"
 # 正常但少见的排版：检查必须照样绿（列表里围栏的闭合多缩进一格、注释的闭合单独一行、指路放进嵌套列表）
 sg_same() {
   local name="$1" file="$2"; shift 2
@@ -9362,17 +9472,7 @@ sg_same() {
   if ! { mkdir -p "$SG_TMP/m" && cp -R "$SCRIPT_DIR/shared" "$SCRIPT_DIR/skills" "$SG_TMP/m/"; }; then
     fail "guides: could not copy shared/ and skills/ for '$name'"; SG_MUT_OK=0; return
   fi
-  if ! $QQ_PY - "$SG_TMP/m/$file" "$@" <<'PY2'
-import sys
-p, pairs = sys.argv[1], sys.argv[2:]
-t = open(p, encoding="utf-8").read()
-for old, new in zip(pairs[::2], pairs[1::2]):
-    if old not in t:
-        sys.exit(1)
-    t = t.replace(old, new, 1)
-open(p, "w", encoding="utf-8").write(t)
-PY2
-  then
+  if ! $QQ_PY "$SG_TMP/replace.py" "$SG_TMP/m/$file" "$@"; then
     fail "guides: layout '$name' found nothing to change in $file"; SG_MUT_OK=0; return
   fi
   if ! $QQ_PY "$SG_TMP/check.py" "$SG_TMP/m" >/dev/null 2>&1; then
@@ -9388,7 +9488,10 @@ sg_same "two spaces between a link and its section" skills/plan/SKILL.md "(../..
 sg_same "an Oxford comma in a section list" skills/execute/SKILL.md "§Progress notes and §Subagent prompts" "§Progress notes, and §Subagent prompts"
 sg_same "a pointer written as a heading, two spaces after the link" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Work bigger than' "(../../shared/large-work.md) §Research" "(../../shared/large-work.md)  §Research"
 sg_same "a pointer in a nested list paragraph" skills/plan/SKILL.md $'\nWork bigger than' $'\n- Research:\n    - By block:\n\n      Work bigger than'
-(( SG_MUT_OK )) && pass "guides: the check turns red on a missing link target, a near-miss, padded or deleted section, a heading or pointer hidden in a code block or comment, a moved pointer, plan reviews made unconditional, and a second review round, an unproven fix, a fix check for every fix, a round counter or a re-review loop brought back; it stays green on valid list layouts"
+sg_same "a sentence that forbids the loop" shared/prototype-loop.md "verify the findings yourself, and stop." "verify the findings yourself, and stop; no re-review loop."
+sg_same "old loop wording kept only in an HTML comment" skills/post-design-review/SKILL.md "so \`/qq:plan\` sees it." "so \`/qq:plan\` sees it. <!-- was: Loop until SOLID or the user explicitly accepts the gaps; Round 1/5 -->"
+sg_same "a one-round statement re-wrapped after a comma" skills/claude-plan-review/SKILL.md "One round: review, verify, revise." "One round: review,"$'\n'"verify, revise."
+(( SG_MUT_OK )) && pass "guides: the check turns red on a missing link target, a near-miss, padded or deleted section, a heading or pointer hidden in a code block or comment, a moved pointer, plan reviews made unconditional, and a second review round (also added after the one-round statement), an unproven fix (red half, green half, real run; also in self-review and prototype-loop), a fix check for every fix, a round counter (Round N/5 or 1/5), a soft-wrapped Loop until SOLID or a re-review loop brought back; it stays green on valid list layouts, a sentence that forbids the loop, old wording in an HTML comment, and a re-wrapped one-round statement"
 $QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$SG_TMP"
 
 # ── skill refactoring ──
@@ -9774,7 +9877,8 @@ for g50_skill in claude-code-review codex-code-review; do
   (cd "$G50_R" && CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" bash -c "$G50_CMDS" </dev/null >/dev/null 2>&1) || true
   G50_AFTER="$(g50_route)"
   if [[ "$G50_BEFORE" != "not_started /qq:claude-code-review" || -f "$G50_GATE" || "$G50_AFTER" != "verified /qq:commit-push" ]] \
-     || ! awk '/^### [0-9]+\. Clean Up Gate/{on=1; next} /^##/{on=0} on' "$SCRIPT_DIR/skills/$g50_skill/SKILL.md" | grep -qF 'Skip it when a confirmed `[Critical]` is still open'; then
+     || ! awk '/^### [0-9]+\. Clean Up Gate/{on=1; next} /^##/{on=0} on' "$SCRIPT_DIR/skills/$g50_skill/SKILL.md" | grep -qF 'a confirmed `[Critical]` is still open' \
+     || ! awk '/^### [0-9]+\. Clean Up Gate/{on=1; next} /^##/{on=0} on' "$SCRIPT_DIR/skills/$g50_skill/SKILL.md" | grep -qF 'STATUS=failed'; then
     G50_BAD+=" [$g50_skill: before='$G50_BEFORE' gate=$([[ -f "$G50_GATE" ]] && echo kept || echo gone) after='$G50_AFTER']"
   fi
 done
@@ -9782,6 +9886,57 @@ if [[ -z "$G50_BAD" ]]; then
   pass "dpp-1050 codex-1: a passed review round with nothing to verify (0:0 gate) closes out as verified through the skills' Clean Up Gate commands, and /qq:go moves on to commit-push"
 else
   fail "dpp-1050 codex-1: zero-finding review does not close out:$G50_BAD"
+fi
+# 收尾按真实的分步顺序：技能里每个 bash 代码块是一条 Bash 调用，每条跑完 PostToolUse(Bash) 钩子 review-gate.sh set 接着跑。
+# 修复核对放后台跑完时留下 0:0 的门和 .announce 标记，下一条 Bash 之后钩子才消费它：收尾要是把写记录和删门拆成两条，
+# 第一条之后钩子把刚写的 verified 盖成 locked，/qq:go 又推荐审查（codex 审 5433e33 第 3 条）。
+# 另一半：核实子 agent 回齐时 count 钩子已经写了 verified，红线修复还没证明完时收尾要写 failed，/qq:go 不往提交推（第 2 条）。
+g50_blocks() {   # g50_blocks <SKILL.md>：「Clean Up Gate」一节里的 bash 代码块，块与块之间用 NUL 隔开
+  $QQ_PY - "$1" <<'PY' | tr -d '\r'
+import re, sys
+text = open(sys.argv[1], encoding="utf-8").read()
+section = re.search(r"^### \d+\. Clean Up Gate\n(.*?)(?=^##)", text, re.S | re.M)
+sys.stdout.write("".join(b + "\0" for b in re.findall(r"```bash\n(.*?)```", section.group(1), re.S)) if section else "")
+PY
+}
+g50_bash_then_hook() {   # g50_bash_then_hook <命令>：在路由夹具里以本用例会话跑一条 Bash，再跑它的 PostToolUse(Bash) 钩子
+  (cd "$G50_R" && CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" bash -c "$1" </dev/null >/dev/null 2>&1) || true
+  printf '{"session_id":"%s","tool_name":"Bash"}' "$G50_SID" | CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" PROJECT_DIR="$G50_R" \
+    bash "$SCRIPT_DIR/scripts/hooks/review-gate.sh" set >/dev/null 2>&1 || true
+}
+G50_BAD=""
+for g50_skill in claude-code-review codex-code-review; do
+  # 修复核对全说修对了：门 0:0、.announce 还在，照技能收尾
+  rm -f "$G50_TMP"/review-gate-* "$G50_R/.qq/state/review_gate.json"
+  CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" PROJECT_DIR="$G50_R" \
+    bash -c 'source "$1/scripts/platform/detect.sh"; qq_review_gate_open' _ "$SCRIPT_DIR" 2>/dev/null
+  G50_N=0
+  while IFS= read -r -d '' g50_blk; do
+    G50_N=$((G50_N + 1))
+    g50_bash_then_hook "$g50_blk"
+  done < <(g50_blocks "$SCRIPT_DIR/skills/$g50_skill/SKILL.md")
+  G50_AFTER="$(g50_route)"
+  if [[ "$G50_N" == 0 || "$G50_AFTER" != "verified /qq:commit-push" || -e "$G50_GATE" || -e "$G50_GATE.announce" ]]; then
+    G50_BAD+=" [$g50_skill passed: $G50_N call(s), after='$G50_AFTER' gate=$([[ -e "$G50_GATE" ]] && echo kept || echo gone) announce=$([[ -e "$G50_GATE.announce" ]] && echo kept || echo gone)]"
+  fi
+  # 核实子 agent 回齐（count 钩子写了 verified），红线修复的真跑还没做：照技能写「没过」收尾
+  rm -f "$G50_TMP"/review-gate-* "$G50_R/.qq/state/review_gate.json"
+  echo "$(date +%s):0:1" > "$G50_GATE"
+  printf '{"session_id":"%s","tool_name":"Agent"}' "$G50_SID" | CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" PROJECT_DIR="$G50_R" \
+    bash "$SCRIPT_DIR/scripts/hooks/review-gate.sh" count >/dev/null 2>&1 || true
+  G50_MID="$(g50_route)"
+  while IFS= read -r -d '' g50_blk; do
+    g50_bash_then_hook "${g50_blk/STATUS=verified; SUMMARY=\"review passed\"/STATUS=failed; SUMMARY=\"red line 1: real run not done\"}"
+  done < <(g50_blocks "$SCRIPT_DIR/skills/$g50_skill/SKILL.md")
+  G50_OPEN="$(g50_route)"
+  if [[ "$G50_MID" != "verified /qq:commit-push" || "${G50_OPEN%% *}" != "failed" || "$G50_OPEN" == *"/qq:commit-push" ]]; then
+    G50_BAD+=" [$g50_skill not passed: after the verifiers='$G50_MID', after clean-up='$G50_OPEN']"
+  fi
+done
+if [[ -z "$G50_BAD" ]]; then
+  pass "dpp-1050 clean-up in real call order: each Clean Up Gate block as its own Bash call followed by the PostToolUse hook leaves 'verified' (no gate, no .announce) after a passed fix check, and 'failed' (not commit-push) over the verifiers' 'verified' while a red line is unproven"
+else
+  fail "dpp-1050 clean-up in real call order:$G50_BAD"
 fi
 
 # 2. 同一会话先有没核完的重审核门（0:2），再走原型 loop：它写下的 verified 比门新，以记录为准；

@@ -82,13 +82,13 @@ fi
 - Fix a bug by correcting the logic or the numbers. Protections, added restrictions, and scope cuts are the user's call ([`shared/user-decisions.md`](../../shared/user-decisions.md)): if the only fix you see is one of them, or a confirmed Unrequested `[Spec]` item is one without the user's words, put it on the "Needs the user's decision" list and keep the normal rule in the code
 - **Confirmed Missing or Wrong `[Spec]` items:** finish or fix them (not-due-yet items wait for their milestone); if one is too big for this pass, list it in the handoff, never drop it silently
 - After this round's fixes, compile and run the tests covering the changed code (`/qq:test` with the narrowest scope)
-- **Prove each red-line fix by running it, not by reviewing it again:** before fixing, write a test that reproduces the finding and run it on the unfixed code: it must fail on its assertion; after the fix it passes. Then run the fixed path once for real (the game in the editor or a build, or the actual command or tool) and note what you saw. Code written for Missing or Wrong `[Spec]` items gets the same proof
-- After all fixes, present a summary of changes to the user, with each red-line fix's test (red, then green) and what the real run showed
+- **Prove each red-line fix by running it, not by reviewing it again:** before fixing, write a test that reproduces the finding and run it on the unfixed code: it must fail on its assertion; after the fix it passes. Then run the fixed path once for real (the game in the editor or a build, or the actual command or tool) and note what you saw. When no automated check can catch the finding (how something looks or feels on screen), say so: the real run, with a capture of what you saw, is the proof. Code written for Missing or Wrong `[Spec]` items gets the same proof
+- After all fixes, present a summary of changes to the user, with the proof each red-line fix actually has: its test (red, then green) or why no check can catch it, and what the real run showed
 
 **Test failures unrelated to this change:** ask the user whether to investigate and fix them, or log them and continue the review. Don't decide on your own that they can be skipped.
 
 #### e. Fix Check (riskiest code only)
-Only when a fixed red line sits in a save or persisted format, payments, or code that can lose or corrupt user or player data: run the review script once more, as the fix check of [`shared/large-work.md`](../../shared/large-work.md) §Proving a fix. It reviews only the files the fixes changed (`--files`), and its `--prompt` quotes the fixed findings and asks only whether each one is now fixed, with no new findings. It is not a new round, and it runs once. It opens the review gate again: when it says a fix is still wrong, verify that answer as in c (write the verifier count to the gate), then fix it again and prove it as in d, without another check; when it confirms every fix, there is nothing to verify.
+Only when a fixed red line sits in a save format, payments, or code that can lose or corrupt user or player data: run the review script once more, as the fix check of [`shared/large-work.md`](../../shared/large-work.md) §Proving a fix. It reviews only the files the fixes changed (`--files`), and its `--prompt` quotes the fixed findings and asks only whether each one is now fixed, with no new findings. The check counts only once you have its report (the script's `>>> Review saved to:` line): an exit 0 that printed `No code changes found` reviewed nothing. `--files` splits its list at spaces, so when a fixed file's path has a space, commit the fixes and check a clean snapshot of the fix commit with `--commits` instead ([`shared/large-work.md`](../../shared/large-work.md) §Reviewing a committed snapshot). It is not a new round, and it runs once. It opens the review gate again: when it confirms every fix, there is nothing to verify; only the fixes it says are still wrong are verified, as in c (write the verifier count to the gate), then fixed again and proven as in d, without another check.
 
 #### f. Close the Round
 - No confirmed `[Critical]` is still open (each one fixed and proven, or rejected) → output "Review passed"
@@ -96,28 +96,29 @@ Only when a fixed red line sits in a save or persisted format, payments, or code
 - A confirmed `[Critical]` is still open (not fixed, its fix not proven, or waiting on the user's decision) → output the final status, naming each one
 
 ### 2. Clean Up Gate
-After the review round ends (the fix check included), close the review gate.
+When the round ends (the fix check included), record how it ended and close the gate with the one command below, run as a single Bash call: it writes the record, then removes the gate file and its `.announce` marker. Split into separate calls, the PostToolUse hook after the first call can still find the marker and write `locked` over the record, and `/qq:go` recommends the review again.
 
-If the review passed, meaning no confirmed `[Critical]` is still open (rejected ones don't count), first record that for this session so `/qq:go` stops recommending the review. Do it even when there was nothing to verify: no verifier was dispatched then, so nothing else writes this record. Skip it when a confirmed `[Critical]` is still open: not fixed, its fix not proven, or waiting on the user's decision:
+- **Passed:** no confirmed `[Critical]` is still open (each one fixed and proven, or rejected), also when there was nothing to verify → `STATUS=verified`, so `/qq:go` stops recommending the review.
+- **Not passed:** a confirmed `[Critical]` is still open (not fixed, its fix not proven, the fix check says it is still wrong, or it waits on the user's decision) → `STATUS=failed`, with `SUMMARY` naming each one and what it still lacks. This replaces the `verified` the gate wrote when the verifiers returned, which only said the findings were checked.
+
 ```bash
-"${CLAUDE_PLUGIN_ROOT}/bin/qq-run-record.py" record --project . --stage review_gate --command "/qq:claude-code-review" --status verified --state-only
-```
-Then, however the round ended, remove the gate:
-```bash
+STATUS=verified; SUMMARY="review passed"   # not passed: STATUS=failed; SUMMARY="<each open red line and what it lacks>"
+"${CLAUDE_PLUGIN_ROOT}/bin/qq-run-record.py" record --project . --stage review_gate --command "/qq:claude-code-review" --status "$STATUS" --summary "$SUMMARY" --state-only
 source "${CLAUDE_PLUGIN_ROOT}/scripts/platform/detect.sh"
-if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
+if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID" "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID.announce"; fi
 ```
+When the missing proof comes in later (the test red then green, the real run), run the same command with `STATUS=verified`; the review is not run again.
 
 ## Handoff
 
 After the review round ends, recommend the next step:
 
 - **Review passed, no issues** → "Code looks good. Want to run `/qq:test` to verify?"
-- **Issues were found and fixed** → "Fixed N issues; each red-line fix has a test that failed before it and passes now, and a real run. Want to run `/qq:test` to make sure nothing broke?"
+- **Issues were found and fixed** → "Fixed N issues.", then each red-line fix with the proof it actually has (a test red then green, the real run, a capture when no check can catch it), then "Want to run `/qq:test` to make sure nothing broke?"
 - **Open `[Spec]` items or "Needs the user's decision" entries** → list each with its spec line, and whether it waits for a later milestone or for the user (also in `--auto` mode; don't wait for answers)
-- **A red line still open** → list each with why (not fixed, fix not proven, or waiting on the user), then "Fix these by hand, or run `/qq:test` to check impact?"
+- **A red line still open** → list each with what it still lacks (the fix, its test, the real run, or the user's decision), then "Fix or prove these, then record the review as passed with the Clean Up Gate command; or run `/qq:test` to check impact?"
 
-**`--auto` mode:** run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:claude-code-review" --next-skill "/qq:test"`, then invoke `/qq:test --auto`.
+**`--auto` mode:** when the review passed, run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:claude-code-review" --next-skill "/qq:test"`, then invoke `/qq:test --auto`. When a red line is still open (`STATUS=failed` above), stop here instead of going on to `/qq:test`: run `qq-execute-checkpoint.py pipeline-clear --project . --status abandoned`, so the Stop hook does not send you back into this review, and end with the handoff naming each open red line and the proof it still lacks.
 
 ## Notes
 - `claude-review.sh` needs the Claude CLI (`claude`) on PATH.
