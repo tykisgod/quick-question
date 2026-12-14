@@ -2,6 +2,12 @@
 
 All notable changes to quick-question are documented here.
 
+## [1.27.0] — 2026-12-14
+
+Reviews run one round per block in both workflows. [Critical] means a red line only: a crash or hang; lost or corrupted saved data, money or items; a core feature that stops working; the opposite of a decision the user made. Everything else is Moderate at most, and the default review prompts say so. A red-line fix is proven by running it, not by another round: a test that fails on the unfixed code and passes after the fix, plus a real run of the fixed path (for what no check can catch, such as how something looks or feels, the real run with a capture). Only fixes in save formats, payments, or code that can lose or corrupt user or player data get one fix check: the reviewer checks just those fixes, raises nothing new, and it does not count as a round. The code review skills record verified only when every red line is fixed and proven, record failed and stop --auto otherwise, and write the record, clear the review gate and its pending marker in one command. post-design-review and design no longer loop until the review comes back clean. shared/large-work.md §Round 2 becomes §Proving a fix. Wording that sends agents round after round (loops until no critical issues remain, max 5 rounds, Round N/5) is gone, and test.sh guards against it coming back.
+
+
+
 ## [1.26.0] — 2026-12-08
 
 Code review and plan review can now fall back to other reviewers. When Codex is not installed or reports its usage limit, the review moves down a configurable list (review.fallback, e.g. [neon, claude]): a local reviewer command (review.neon_command, read only from the user config ~/.config/qq/local.yaml or QQ_REVIEW_NEON_COMMAND, never from repository files) and then Claude, whose model and effort can be set (review.claude_model, review.claude_effort). Reports are named after the reviewer that actually answered and say who reviewed in their first line. The four review entry points now share one runner (scripts/review.sh); /qq:plan's reviewer recommendation and the MCP review tool follow the same chain. Without review.fallback configured, behavior is unchanged.
