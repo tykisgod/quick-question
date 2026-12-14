@@ -1,12 +1,12 @@
 ---
-description: "Deep code review via a separate Claude CLI run — reviews uncommitted changes by default, loops until no critical issues remain. Use after implementation (e.g. /qq:execute), before /qq:test and /qq:commit-push."
+description: "Deep code review via a separate Claude CLI run — reviews uncommitted changes by default in one round; red-line fixes are proven by a test and a real run, not by another round. Use after implementation (e.g. /qq:execute), before /qq:test and /qq:commit-push."
 ---
 
 > Run qq scripts as `${CLAUDE_PLUGIN_ROOT}/bin/<name>`: they are not on PATH, so a bare `claude-review.sh` exits 127.
 
 Respond in the user's preferred language (detect from their recent messages, or fall back to the language setting in CLAUDE.md).
 
-> **Workflow:** take `--workflow <name>` from `$ARGUMENTS` if present, else run `qq-config.py field workflow`. On `prototype-loop`, run the single round of [`shared/prototype-loop.md`](../../shared/prototype-loop.md) §Code review instead of the loop below (it ends with recording the review and, when the work is finished, §Closeout); on `heavy-review` (the default), follow this file as written.
+> **Workflow:** take `--workflow <name>` from `$ARGUMENTS` if present, else run `qq-config.py field workflow`. On `prototype-loop`, run the single round of [`shared/prototype-loop.md`](../../shared/prototype-loop.md) §Code review instead of the round below (it ends with recording the review and, when the work is finished, §Closeout); on `heavy-review` (the default), follow this file as written.
 
 Arguments: $ARGUMENTS
 - No arguments: review uncommitted changes (default)
@@ -32,18 +32,15 @@ A "Focus on" and "Critical only when" written for this change go in through `--p
 
 ## Spec Check
 
-When the changes finish a feature or a milestone, also pass its design doc and plan with `--spec` (next to the scope from above). The review then also lists what the specs ask for that the code does not do, what it does differently, and protections or restrictions nobody asked for. Skip it for small fixes. **Rounds 2+** use the same scope (recomputed the same way, plus every file this review's fixes created or changed) and the same flags, without `--spec`: the `[Spec]` items were listed and verified in round 1.
+When the changes finish a feature or a milestone, also pass its design doc and plan with `--spec` (next to the scope from above). The review then also lists what the specs ask for that the code does not do, what it does differently, and protections or restrictions nobody asked for. Skip it for small fixes. Code written for confirmed Missing or Wrong `[Spec]` items is proven like any fix (step d); a piece too big for that is the next block of work and gets its own review round.
 
 ## Execution Flow
 
-### 1. Review Loop
+### 1. Review Round
 
-**Loop automatically — do not ask the user between rounds.** Stop when any is true:
-- No `[Critical]` issues in the review result, and no code was written for `[Spec]` items this round
-- 5 rounds have been completed
-- Two consecutive rounds raised no new `[Critical]` issues (only repeats of rejected ones or of items on the "Needs the user's decision" list)
+One round per block of work (the scope picked above): review, verify, fix, prove the fixes. Don't ask the user between the steps, and don't start a second round: fixes are proven by running them (d), and only fixes in the riskiest code go back to the reviewer, once (e).
 
-Each round:
+**`[Critical]` means a red line, nothing else:** the change crashes or hangs; it loses or corrupts saved or persisted data; a core feature stops working; or it does the opposite of what the user decided. A finding marked `[Critical]` that is none of these is handled as `[Moderate]`.
 
 #### a. Send to Claude for Review
 If `qq-policy-check.sh` is available, first run it on the same changed `.cs` files and treat its deterministic findings as established.
@@ -52,12 +49,7 @@ Run in the background (Bash tool, `run_in_background: true`):
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/bin/claude-review.sh $ARGUMENTS
 ```
-The script calls `claude -p` (with `--model` / `--effort` when `review.claude_model` / `review.claude_effort` are set in the qq config) and writes results to stdout and `Docs/qq/<branch-name>/claude-code-review_<timestamp>.md`. It always adds a test-quality section (and a spec-conformance section with `--spec`), even with a custom `--prompt`; don't repeat them in your round-2 prompt. A review takes 2-5 minutes and you are notified when it finishes.
-
-**From round 2 onward:** If round 1 ran with a custom `--prompt`, round 2's keeps it and replays round 1's Criticals: [`shared/large-work.md`](../../shared/large-work.md) §Round 2. If the previous round had findings deemed over-engineered, append `--prompt` to the round-2 arguments (see Spec Check):
-```bash
-${CLAUDE_PLUGIN_ROOT}/bin/claude-review.sh <round-2 arguments> --prompt "Review these code changes using the same criteria as round 1 (bugs, architecture, performance, security, style). Additional context: the following suggestions from the previous round were deemed over-engineered and replaced with simpler solutions: <list items and rationale>. Do not re-suggest more complex approaches unless the simpler version introduces a real defect. Classify by severity: [Critical] [Moderate] [Suggestion]."
-```
+The script calls `claude -p` (with `--model` / `--effort` when `review.claude_model` / `review.claude_effort` are set in the qq config) and writes results to stdout and `Docs/qq/<branch-name>/claude-code-review_<timestamp>.md`. It always adds a test-quality section (and a spec-conformance section with `--spec`), even with a custom `--prompt`; don't repeat them in yours. A review takes 2-5 minutes and you are notified when it finishes.
 
 #### b. Summarize Review Results
 
@@ -84,34 +76,33 @@ fi
 **Aggregate:** After all subagents return, present each finding's verdict and supporting evidence to the user.
 
 #### d. Fix the Code
-- For each **confirmed** critical issue, locate and fix the code
+- For each **confirmed** red-line `[Critical]`, locate and fix the code
 - For findings flagged as **Confirmed but over-engineered**, apply a simpler alternative fix
 - For confirmed moderate issues, apply fixes at your discretion
 - Fix a bug by correcting the logic or the numbers. Protections, added restrictions, and scope cuts are the user's call ([`shared/user-decisions.md`](../../shared/user-decisions.md)): if the only fix you see is one of them, or a confirmed Unrequested `[Spec]` item is one without the user's words, put it on the "Needs the user's decision" list and keep the normal rule in the code
 - **Confirmed Missing or Wrong `[Spec]` items:** finish or fix them (not-due-yet items wait for their milestone); if one is too big for this pass, list it in the handoff, never drop it silently
 - After this round's fixes, compile and run the tests covering the changed code (`/qq:test` with the narrowest scope)
-- After all fixes, present a summary of changes to the user
+- **Prove each red-line fix by running it, not by reviewing it again:** before fixing, write a test that reproduces the finding and run it on the unfixed code: it must fail on its assertion; after the fix it passes. Then run the fixed path once for real (the game in the editor or a build, or the actual command or tool) and note what you saw. Code written for Missing or Wrong `[Spec]` items gets the same proof
+- After all fixes, present a summary of changes to the user, with each red-line fix's test (red, then green) and what the real run showed
 
 **Test failures unrelated to this change:** ask the user whether to investigate and fix them, or log them and continue the review. Don't decide on your own that they can be skipped.
 
-#### e. Decide Whether to Continue
-- If this round had `[Critical]` issues confirmed and fixed → automatically start the next round (back to a)
-- If every `[Critical]` this round was rejected and nothing was fixed → end the loop and report the rejections with their reasons
-- If you wrote code for `[Spec]` items this round → run one more round (see Spec Check) so that code gets reviewed, even with no `[Critical]` issues
-- If this round and the previous one raised no new `[Critical]` issues (only repeats of rejected ones or of items on the "Needs the user's decision" list) → output final status and end the loop
-- Otherwise, if this round had no `[Critical]` issues → output "Review passed" and end the loop
-- If 5 rounds are complete → output final status and end the loop
+#### e. Fix Check (riskiest code only)
+Only when a fixed red line sits in a save or persisted format, payments, or code that can lose or corrupt user or player data: run the review script once more, as the fix check of [`shared/large-work.md`](../../shared/large-work.md) §Proving a fix. It reviews only the files the fixes changed (`--files`), and its `--prompt` quotes the fixed findings and asks only whether each one is now fixed, with no new findings. It is not a new round, and it runs once. It opens the review gate again: when it says a fix is still wrong, verify that answer as in c (write the verifier count to the gate), then fix it again and prove it as in d, without another check; when it confirms every fix, there is nothing to verify.
 
-Print `=== Round N/5 ===` at the start of each round.
+#### f. Close the Round
+- No confirmed `[Critical]` is still open (each one fixed and proven, or rejected) → output "Review passed"
+- Every `[Critical]` was rejected and nothing was fixed → also report the rejections with their reasons
+- A confirmed `[Critical]` is still open (not fixed, its fix not proven, or waiting on the user's decision) → output the final status, naming each one
 
 ### 2. Clean Up Gate
-After the review loop ends, close the review gate.
+After the review round ends (the fix check included), close the review gate.
 
-If the review passed, meaning the loop ended with no confirmed `[Critical]` left unfixed (rejected ones don't count), first record that for this session so `/qq:go` stops recommending the review. Do it even when a round had nothing to verify: no verifier was dispatched then, so nothing else writes this record. Skip it when 5 rounds ran out with a confirmed `[Critical]` still open, or when one is waiting on the user's decision:
+If the review passed, meaning no confirmed `[Critical]` is still open (rejected ones don't count), first record that for this session so `/qq:go` stops recommending the review. Do it even when there was nothing to verify: no verifier was dispatched then, so nothing else writes this record. Skip it when a confirmed `[Critical]` is still open: not fixed, its fix not proven, or waiting on the user's decision:
 ```bash
 "${CLAUDE_PLUGIN_ROOT}/bin/qq-run-record.py" record --project . --stage review_gate --command "/qq:claude-code-review" --status verified --state-only
 ```
-Then, however the loop ended, remove the gate:
+Then, however the round ended, remove the gate:
 ```bash
 source "${CLAUDE_PLUGIN_ROOT}/scripts/platform/detect.sh"
 if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
@@ -119,12 +110,12 @@ if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
 
 ## Handoff
 
-After the review loop ends, recommend the next step:
+After the review round ends, recommend the next step:
 
 - **Review passed, no issues** → "Code looks good. Want to run `/qq:test` to verify?"
-- **Issues were found and fixed** → "Fixed N issues. Want to run `/qq:test` to make sure nothing broke?"
+- **Issues were found and fixed** → "Fixed N issues; each red-line fix has a test that failed before it and passes now, and a real run. Want to run `/qq:test` to make sure nothing broke?"
 - **Open `[Spec]` items or "Needs the user's decision" entries** → list each with its spec line, and whether it waits for a later milestone or for the user (also in `--auto` mode; don't wait for answers)
-- **5 rounds exhausted with remaining issues** → "Some issues remain after 5 rounds. Run `/qq:test` to check impact, or continue fixing manually?"
+- **A red line still open** → list each with why (not fixed, fix not proven, or waiting on the user), then "Fix these by hand, or run `/qq:test` to check impact?"
 
 **`--auto` mode:** run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:claude-code-review" --next-skill "/qq:test"`, then invoke `/qq:test --auto`.
 

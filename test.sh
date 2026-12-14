@@ -9087,15 +9087,15 @@ SELFTEST = [   # (正文, 要找的字, 读者看不看得到)
     ("- x\n  ```\n  code\n## H\n", "H", True), ("para\n    LINK\n", "LINK", True), ("- item text\ncontinued LINK\n", "LINK", True),
     ("- Research:\n```\nLINK\n```\n", "LINK", False), ("- Research:\n~~~\nLINK\n~~~\n", "LINK", False),
     ("<!--\n\n    note\n    -->\n\nLINK\n", "LINK", True), ("### Research\n    LINK\n", "LINK", False),
-    ("```\nx\n```\n    LINK\n", "LINK", False), ("<!--\n## Round 2\n-->\n", "Round 2", False),
+    ("```\nx\n```\n    LINK\n", "LINK", False), ("<!--\n## Proving a fix\n-->\n", "Proving a fix", False),
     ("2. Make:\n   ```bash\n   cmd\n   ```\n   The LINK opens\n3. Run", "LINK", True), ("-\n  LINK\n", "LINK", True),
     ("Research:\n<!-- note -->\n    LINK\n", "LINK", False), ("Research: <!--\n-->\n    LINK\n", "LINK", True),
     ("-     LINK\n", "LINK", False), ("1.     LINK\n", "LINK", False), ("- -     LINK\n", "LINK", False),
     ("Research:\n    ### Notes\n    LINK\n", "LINK", True), ("#Research\n    LINK\n", "LINK", True),
-    ("## Round 2 ##\n", "Round 2", True), ("##  Round 2  \n", "Round 2", True),
+    ("## Proving a fix ##\n", "Proving a fix", True), ("##  Proving a fix  \n", "Proving a fix", True),
     ("Research: <!--\n\n    -->\n    LINK\n", "LINK", False), ("-\n\n    LINK\n", "LINK", False), ("1.\n\n    LINK\n", "LINK", False),
-    ("## Round 2<!-- note -->\n", "Round 2", True), ("- a\n\n  LINK\n", "LINK", True),
-    ("see [x](y)\n§Round 2.\n", "[x](y) §Round 2.", True), ("see [x](y)  §Round 2.\n", "[x](y) §Round 2.", True),
+    ("## Proving a fix<!-- note -->\n", "Proving a fix", True), ("- a\n\n  LINK\n", "LINK", True),
+    ("see [x](y)\n§Proving a fix.\n", "[x](y) §Proving a fix.", True), ("see [x](y)  §Proving a fix.\n", "[x](y) §Proving a fix.", True),
 ]
 def selftest():
     bad = []
@@ -9112,7 +9112,7 @@ SECTIONS = {
     "skills/record/reference/choice-pages.md": ["Checklist", "One question per page", "Everything else equal", "Material",
         "Page layout", "Self-check", "Re-issuing a page"],
     "shared/large-work.md": ["When to use", "Checklist", "Research in blocks", "Several agents writing at once", "Progress notes",
-        "Subagent prompts", "Prove the new tests catch bugs", "Reviewing a committed snapshot", "Review prompt additions", "Round 2",
+        "Subagent prompts", "Prove the new tests catch bugs", "Reviewing a committed snapshot", "Review prompt additions", "Proving a fix",
         "Splitting one review round", "Closeout"],
     "shared/spec-sync.md": ["Checklist", "One copy of each fact", "Which side wins", "Before each step", "Write-back list",
         "Merging back into the spec", "Checking a merge-back", "Telling those who follow the spec", "Before closeout"],
@@ -9123,8 +9123,8 @@ POINTERS = [
     ("shared/user-decisions.md", "shared/asking-the-user.md", ["Writing the question", "Recording the answer"]),
     ("skills/plan/SKILL.md", "shared/large-work.md", ["Research in blocks"]),
     ("skills/execute/SKILL.md", "shared/large-work.md", ["Several agents writing at once", "Progress notes", "Subagent prompts"]),
-    ("skills/codex-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Round 2"]),
-    ("skills/claude-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Round 2"]),
+    ("skills/codex-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Proving a fix"]),
+    ("skills/claude-code-review/SKILL.md", "shared/large-work.md", ["Reviewing a committed snapshot", "Review prompt additions", "Proving a fix"]),
     ("skills/record/SKILL.md", "skills/record/reference/choice-pages.md", ["Checklist"]),
     ("skills/doc-drift/SKILL.md", "shared/spec-sync.md", ["Which side wins"]),
     ("skills/doc-sync/SKILL.md", "shared/spec-sync.md", ["Checklist"]),
@@ -9242,10 +9242,48 @@ must = [
     (large, "6 Each step: the code and its checks (check first under prototype-loop)", "large-work.md checklist puts check-first on every workflow"),
     (section(large, "Checklist"), "Under `prototype-loop`: the failing check first", "large-work.md step 6 puts check-first on every workflow"),
     (large, "<prototype-loop, or the plan names this step's check first:>", "large-work.md implementation template puts check-first on every workflow"),
+    # 一块只审一轮：严重只认红线；红线修完靠先红后绿的测试加真跑证明，不再交一轮审查；只有最要命的三类修完让审查人只看一次
+    (section(large, "Proving a fix"), "A review round is not followed by another round.", "large-work.md §Proving a fix no longer stops at one review round"),
+    (section(large, "Proving a fix"), "run it on the unfixed code: it must fail on its assertion", "large-work.md §Proving a fix no longer asks for a test that is red before the fix"),
+    (section(large, "Proving a fix"), "**A real run.**", "large-work.md §Proving a fix no longer asks for a real run of the fixed path"),
+    (section(large, "Proving a fix"), "Only fixes in a save or persisted format, payments, or code that can lose or corrupt user or player data go back to the reviewer, once",
+     "large-work.md §Proving a fix sends more than the riskiest fixes back to the reviewer"),
+    (section(large, "Proving a fix"), "The check is not a new round and runs once.", "large-work.md fix check is no longer a single look that is not a round"),
+    (section(large, "Review prompt additions"), "**Critical only when**: the red lines", "large-work.md lets a block's Critical go beyond the red lines"),
 ]
+for rel in ("skills/codex-code-review/SKILL.md", "skills/claude-code-review/SKILL.md"):
+    flow = section(read(rel) or "", "Execution Flow")
+    must += [
+        (flow, "don't start a second round", f"{rel}: the code review runs more than one round"),
+        (flow, "**`[Critical]` means a red line, nothing else:**", f"{rel}: Critical is not limited to the red lines"),
+        (flow, "before fixing, write a test that reproduces the finding and run it on the unfixed code: it must fail on its assertion",
+         f"{rel}: a red-line fix is no longer proven by a test that is red before it"),
+        (flow, "Then run the fixed path once for real", f"{rel}: a red-line fix is no longer proven by a real run"),
+        (flow, "Only when a fixed red line sits in a save or persisted format, payments, or code that can lose or corrupt user or player data",
+         f"{rel}: the fix check is not limited to the riskiest code"),
+        (flow, "It is not a new round, and it runs once.", f"{rel}: the fix check is no longer a single look that is not a round"),
+    ]
+for rel in ("skills/codex-plan-review/SKILL.md", "skills/claude-plan-review/SKILL.md"):
+    flow = section(read(rel) or "", "Execution Flow")
+    must += [
+        (flow, "don't send the revised document back for another round", f"{rel}: the plan review runs more than one round"),
+        (flow, "**`[Critical]` means a red line, nothing else:**", f"{rel}: Critical is not limited to the red lines"),
+        (flow, "Only when a revised red line is about a save or persisted format, payments, or anything that can lose or corrupt user or player data",
+         f"{rel}: the fix check is not limited to the riskiest parts"),
+    ]
 for text, needle, why in must:
     if needle not in text:
         problems.append(why)
+# 引人反复审的说法不许回来（这几份里没有只出现在禁止句里的）
+LOOP_WORDS = ("Round N/5", "5 rounds", "loops until", "loop until", "loop automatically", "two consecutive rounds",
+              "one more round", "rounds 2+", "round-2", "round 2 onward", "re-review loop")
+for rel in ("skills/codex-code-review/SKILL.md", "skills/claude-code-review/SKILL.md", "skills/codex-plan-review/SKILL.md",
+            "skills/claude-plan-review/SKILL.md", "skills/self-review/SKILL.md", "skills/post-design-review/SKILL.md",
+            "skills/design/SKILL.md", "shared/large-work.md", "shared/prototype-loop.md"):
+    low = (read(rel) or "").lower()
+    for w in LOOP_WORDS:
+        if w.lower() in low:
+            problems.append(f"{rel} still says '{w}': review is one round per block")
 for p in problems:
     print(p)
 sys.exit(1 if problems else 0)
@@ -9258,6 +9296,7 @@ fi
 if SG_OUT="$($QQ_PY "$SG_TMP/check.py" "$SCRIPT_DIR" 2>&1)"; then
   pass "guides: asking-the-user, choice-pages, large-work and spec-sync have their sections; design, plan, execute, both code reviews, record, doc-drift, doc-sync, prototype-loop, user-decisions and spec-sync link them at the step that uses them"
   pass "guides: prototype-loop still reviews plans only when hard to undo and code once; slices read the spec and merge back before review; closeout checks new tests, write-back and question log above the small line; heavy-review gets none of these checks"
+  pass "guides: every review is one round per block: Critical only for red lines, red-line fixes proven by a red-then-green test and a real run, one fix check only for save formats, payments and data loss, no round counters or loop wording"
 else
   while IFS= read -r line; do fail "guides: $line"; done <<< "$SG_OUT"
 fi
@@ -9290,16 +9329,16 @@ PY
   fi
 }
 sg_mutant "a link to a missing file" skills/plan/SKILL.md "](../../shared/large-work.md)" "](../../missing/large-work.md)"
-sg_mutant "a near-miss section name" skills/codex-code-review/SKILL.md "§Round 2" "§Round 20"
-sg_mutant "a section name with extra words" skills/codex-code-review/SKILL.md "§Round 2." "§Round 2 extra."
-sg_mutant "a heading only inside a code block" shared/large-work.md $'\n## Round 2\n' $'\n```\n## Round 2\n```\n'
-sg_mutant "a heading only inside a ~~~ block" shared/large-work.md $'\n## Round 2\n' $'\n~~~\n## Round 2\n~~~\n'
-sg_mutant "a heading only inside a fence indented two spaces" shared/large-work.md $'\n## Round 2\n' $'\n  ```\n## Round 2\n  ```\n'
-sg_mutant "a heading only inside an HTML comment" shared/large-work.md $'\n## Round 2\n' $'\n<!--\n## Round 2\n-->\n'
+sg_mutant "a near-miss section name" skills/codex-code-review/SKILL.md "§Proving a fix" "§Proving a fixes"
+sg_mutant "a section name with extra words" skills/codex-code-review/SKILL.md "§Proving a fix." "§Proving a fix extra."
+sg_mutant "a heading only inside a code block" shared/large-work.md $'\n## Proving a fix\n' $'\n```\n## Proving a fix\n```\n'
+sg_mutant "a heading only inside a ~~~ block" shared/large-work.md $'\n## Proving a fix\n' $'\n~~~\n## Proving a fix\n~~~\n'
+sg_mutant "a heading only inside a fence indented two spaces" shared/large-work.md $'\n## Proving a fix\n' $'\n  ```\n## Proving a fix\n  ```\n'
+sg_mutant "a heading only inside an HTML comment" shared/large-work.md $'\n## Proving a fix\n' $'\n<!--\n## Proving a fix\n-->\n'
 sg_mutant "a pointer only inside an HTML comment" skills/plan/SKILL.md "Work bigger than" "<!-- Work bigger than" "§Research in blocks." "§Research in blocks. -->"
 sg_mutant "a pointer only inside an indented code block (after a blank line)" skills/plan/SKILL.md $'\nWork bigger than' $'\n    Work bigger than'
-sg_mutant "a heading behind a fence line that does not close it" shared/large-work.md $'\n## Round 2\n' $'\n```\n```~~~\n## Round 2\n```~~~\n```\n'
-sg_mutant "a deleted section" shared/large-work.md $'\n## Round 2\n' $'\n'
+sg_mutant "a heading behind a fence line that does not close it" shared/large-work.md $'\n## Proving a fix\n' $'\n```\n```~~~\n## Proving a fix\n```~~~\n```\n'
+sg_mutant "a deleted section" shared/large-work.md $'\n## Proving a fix\n' $'\n'
 sg_mutant "every plan reviewed under prototype-loop" shared/prototype-loop.md "only when it touches save data" "every time; it touches save data"
 sg_mutant "the large-work checklist reviewing every plan" shared/large-work.md "only for hard-to-undo plans" "for every plan"
 sg_mutant "a pointer moved off the linking line" skills/doc-drift/SKILL.md "§Which side wins" "(see Which side wins)"
@@ -9311,6 +9350,11 @@ sg_mutant "a closeout check added to heavy-review" shared/large-work.md "\`heavy
 sg_mutant "a merge-back check added to heavy-review" shared/spec-sync.md "This adds no review round, and \`heavy-review\` does not require it." "This adds no review round."
 sg_mutant "the merge-back checklist item without its workflow" shared/spec-sync.md "; heavy-review does not require it)" ")"
 sg_mutant "a broken reference between the guides" skills/record/reference/choice-pages.md "§Writing the question" "§Writing questions"
+sg_mutant "a second code review round brought back" skills/codex-code-review/SKILL.md "don't start a second round" "start the next round when a Critical was fixed"
+sg_mutant "a fix proven without a red test" skills/claude-code-review/SKILL.md "run it on the unfixed code: it must fail on its assertion" "run it"
+sg_mutant "every fix sent back to the reviewer" shared/large-work.md "Only fixes in a save or persisted format, payments, or code that can lose or corrupt user or player data go back" "Every fix goes back"
+sg_mutant "a round counter brought back" skills/claude-plan-review/SKILL.md "One round: review, verify, revise." "Print \`=== Round N/5 ===\` at the start of each round."
+sg_mutant "a re-review loop brought back to the design review" skills/post-design-review/SKILL.md "Don't re-run the review on the revised document" "Re-run the review on the revised document. Loop until SOLID"
 # 正常但少见的排版：检查必须照样绿（列表里围栏的闭合多缩进一格、注释的闭合单独一行、指路放进嵌套列表）
 sg_same() {
   local name="$1" file="$2"; shift 2
@@ -9338,13 +9382,13 @@ PY2
 sg_same "a comment whose indented closer has its own line" skills/plan/SKILL.md $'\nWork bigger than' $'\n<!--\n\n    note\n    -->\n\nWork bigger than'
 sg_same "a list fence closed one space deeper" shared/large-work.md $'   ```\n   The review script opens' $'    ```\n   The review script opens'
 sg_same "a pointer written as a heading" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Work bigger than'
-sg_same "a heading with a comment after its name" shared/large-work.md $'\n## Round 2\n' $'\n## Round 2<!-- note -->\n'
+sg_same "a heading with a comment after its name" shared/large-work.md $'\n## Proving a fix\n' $'\n## Proving a fix<!-- note -->\n'
 sg_same "a pointer broken over two lines" skills/plan/SKILL.md "(../../shared/large-work.md) §Research in blocks." "(../../shared/large-work.md)"$'\n'"§Research in blocks."
 sg_same "two spaces between a link and its section" skills/plan/SKILL.md "(../../shared/large-work.md) §Research in blocks." "(../../shared/large-work.md)  §Research in blocks."
 sg_same "an Oxford comma in a section list" skills/execute/SKILL.md "§Progress notes and §Subagent prompts" "§Progress notes, and §Subagent prompts"
 sg_same "a pointer written as a heading, two spaces after the link" skills/plan/SKILL.md $'\nWork bigger than' $'\n### Work bigger than' "(../../shared/large-work.md) §Research" "(../../shared/large-work.md)  §Research"
 sg_same "a pointer in a nested list paragraph" skills/plan/SKILL.md $'\nWork bigger than' $'\n- Research:\n    - By block:\n\n      Work bigger than'
-(( SG_MUT_OK )) && pass "guides: the check turns red on a missing link target, a near-miss, padded or deleted section, a heading or pointer hidden in a code block or comment, a moved pointer, and plan reviews made unconditional; it stays green on valid list layouts"
+(( SG_MUT_OK )) && pass "guides: the check turns red on a missing link target, a near-miss, padded or deleted section, a heading or pointer hidden in a code block or comment, a moved pointer, plan reviews made unconditional, and a second review round, an unproven fix, a fix check for every fix, a round counter or a re-review loop brought back; it stays green on valid list layouts"
 $QQ_PY -c "import shutil, sys; shutil.rmtree(sys.argv[1], ignore_errors=True)" "$SG_TMP"
 
 # ── skill refactoring ──
@@ -9730,7 +9774,7 @@ for g50_skill in claude-code-review codex-code-review; do
   (cd "$G50_R" && CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR" CLAUDE_CODE_SESSION_ID="$G50_SID" QQ_TEMP_DIR="$G50_TMP" bash -c "$G50_CMDS" </dev/null >/dev/null 2>&1) || true
   G50_AFTER="$(g50_route)"
   if [[ "$G50_BEFORE" != "not_started /qq:claude-code-review" || -f "$G50_GATE" || "$G50_AFTER" != "verified /qq:commit-push" ]] \
-     || ! awk '/^### [0-9]+\. Clean Up Gate/{on=1; next} /^##/{on=0} on' "$SCRIPT_DIR/skills/$g50_skill/SKILL.md" | grep -q '5 rounds'; then
+     || ! awk '/^### [0-9]+\. Clean Up Gate/{on=1; next} /^##/{on=0} on' "$SCRIPT_DIR/skills/$g50_skill/SKILL.md" | grep -qF 'Skip it when a confirmed `[Critical]` is still open'; then
     G50_BAD+=" [$g50_skill: before='$G50_BEFORE' gate=$([[ -f "$G50_GATE" ]] && echo kept || echo gone) after='$G50_AFTER']"
   fi
 done

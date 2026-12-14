@@ -81,7 +81,7 @@ Numbered list (not `- [ ]` checkboxes): player-visible outcomes the finished fea
 4. **Ask questions (max 5):** prefer multiple choice, one per message, most impactful gaps first. Check what was already said, write each question, and record the answer: [`shared/asking-the-user.md`](../../shared/asking-the-user.md) §Check what was already said, §Writing the question and §Recording the answer.
 5. **Write:** present each section for confirmation (unless `--auto`). Keep total doc to 1-3 pages; more means implementation detail that belongs in `/qq:plan`
 6. **Save** to `Docs/qq/<branch-name>/<feature-name>_design.md` (branch name from `git branch --show-current | tr '/' '_'`)
-7. **Post-design review (mandatory):** invoke `/qq:post-design-review` using the Skill tool, passing the saved document path (without `--auto`; step 9 does the handoff). If the verdict is HAS GAPS or NEEDS REWORK, revise the document before proceeding. Loop until SOLID or the user explicitly accepts the gaps.
+7. **Post-design review (mandatory):** invoke `/qq:post-design-review` using the Skill tool, passing the saved document path (without `--auto`; step 9 does the handoff). If the verdict is HAS GAPS or NEEDS REWORK, revise the document with the user before proceeding, as its step 4 says: one review round, no re-run on the revised document, and the gaps the user accepts written into the document.
 8. **Record decisions:** record the 3-5 most important design decisions (core mechanic choice, scope boundaries, key trade-offs). In `--reason`, say who decided: `user: <their words>` or `author's call`.
    ```bash
    qq-decisions.py add --project . --phase design --key "<decision>" --value "<choice>" --reason "<why>"

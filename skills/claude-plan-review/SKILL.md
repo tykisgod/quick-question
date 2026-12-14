@@ -1,5 +1,5 @@
 ---
-description: Send a design document to a separate Claude CLI run for review, then revise the document based on findings. Automatically loops until no critical issues remain or 5 rounds are complete.
+description: "Send a design document to a separate Claude CLI run for review, then revise the document based on findings, in one round: only red-line issues count as critical, and the revised document is not sent back for another round."
 ---
 
 > Run qq scripts as `${CLAUDE_PLUGIN_ROOT}/bin/<name>`: they are not on PATH, so a bare `claude-plan-review.sh` exits 127.
@@ -22,13 +22,11 @@ Try in priority order:
 3. If no plan file exists, **review the current conversation context** — find the most recently discussed design proposal, refactoring suggestion, or review conclusion, write it as a temporary spec file (`Docs/qq/<branch-name>/tmp-review-spec_<YYYYMMDD-HHmm>.md`, timestamped with the current time), then review that file. Get the branch name with: `git branch --show-current | tr '/' '_'`
 4. Final fallback: use `ls -t Docs/**/*.md | grep -v '/qq/' | grep -vE '(_review|-review_[^/]*)\.md$' | head -1` to find the most recently modified design document (excluding qq-generated artifacts and review reports: `<doc>_review.md`, `<doc>_neon_review.md`, `<doc>_claude_review.md`, `<reviewer>-code-review_<timestamp>.md`, including ones older qq versions left in `Docs/<branch>/`)
 
-### 2. Review Loop
+### 2. Review Round
 
-**Loop automatically — do not ask the user between rounds.** Stop when either is true:
-- No `[Critical]` issues in the review result
-- 5 rounds have been completed
+One round: review, verify, revise. Don't ask the user between the steps, and don't send the revised document back for another round; only revisions in the riskiest parts go back to the reviewer, once (2e).
 
-Each round:
+**`[Critical]` means a red line, nothing else:** built as written, the plan would crash or hang, lose or corrupt saved or persisted data, leave a core feature unusable, or do the opposite of what the user decided. A finding marked `[Critical]` that is none of these is handled as `[Moderate]`. A `Provenance:` finding is handled as 2d says, whatever its severity.
 
 #### 2a. Send to Claude for Review
 
@@ -37,13 +35,8 @@ Run in the background (Bash tool, `run_in_background: true`):
 ${CLAUDE_PLUGIN_ROOT}/bin/claude-plan-review.sh <file_path>
 ```
 The script calls `claude -p` (with `--model` / `--effort` when `review.claude_model` / `review.claude_effort` are set in the qq config) and writes results to stdout and `<filename>_claude_review.md` (same directory as the document).
-It always points the reviewer at the project root's `CLAUDE.md` and adds a provenance check, even with a custom prompt; don't repeat them in your round-2 prompt.
+It always points the reviewer at the project root's `CLAUDE.md` and adds a provenance check, even with a custom prompt; don't repeat them in yours.
 A review takes 2-5 minutes and you are notified when it finishes.
-
-**From round 2 onward:** If the previous round had findings deemed over-engineered, append a custom prompt with context:
-```bash
-${CLAUDE_PLUGIN_ROOT}/bin/claude-plan-review.sh <file_path> "Review the updated document using the same review criteria as the first round (architecture, correctness, completeness, feasibility). Additional context: the following suggestions from the previous round were judged as over-engineered and replaced with simpler alternatives: <list items and rationale>. Do not re-suggest more complex approaches unless the simpler version introduces a real defect. Grade by severity: [Critical] [Moderate] [Suggestion]."
-```
 
 #### 2b. Summarize Review Results
 
@@ -72,21 +65,21 @@ fi
 #### 2d. Revise the Design Document
 - Only fix issues that are **verified as confirmed** — skip rejected ones
 - For findings flagged as **Confirmed but over-engineered**, apply a simpler alternative fix
-- For each confirmed critical issue, update the relevant section of the design document
+- For each confirmed red-line `[Critical]`, update the relevant section of the design document
 - For confirmed moderate issues, apply fixes at your discretion
 - **Provenance findings:** follow [`shared/user-decisions.md`](../../shared/user-decisions.md). Quote the user's words if they exist; if the user wrote the document themselves, reject the finding; otherwise put the item on the "Needs the user's decision" list and write the body with the normal rule (no protection, no added restriction, a cut item back in scope). Never mark it as your own call. Moved items count as fixed
 - After revising, present a summary of changes to the user
 
-#### 2e. Decide Whether to Continue
-- If this round had `[Critical]` issues confirmed and fixed → automatically start the next round (back to 2a)
-- If every `[Critical]` this round was rejected and nothing was fixed → end the loop and report the rejections with their reasons
-- If this round had no `[Critical]` issues → output "Review passed" and end the loop
-- If 5 rounds are complete → output final status and end the loop
+#### 2e. Fix Check (riskiest parts only)
+Only when a revised red line is about a save or persisted format, payments, or anything that can lose or corrupt user or player data: run the review script once more on the document, with a custom prompt (its second argument) that quotes those findings, names the sections you revised, and asks only whether each one is now fixed, reporting nothing else (the sections the script appends included). It is not a new round, and it runs once. It opens the review gate again: when it says a revision is still wrong, verify that answer as in 2c (write the verifier count to the gate), then revise again, without another check; when it confirms every revision, there is nothing to verify.
 
-Print `=== Round N/5 ===` at the start of each round.
+#### 2f. Close the Round
+- No confirmed `[Critical]` is still open (each one revised, moved to the "Needs the user's decision" list, or rejected) → output "Review passed"
+- Every `[Critical]` was rejected and nothing was fixed → also report the rejections with their reasons
+- Otherwise → output the final status, naming each `[Critical]` still open
 
 ### 3. Clean Up Gate
-After the review loop ends (for any reason), clean up the gate marker:
+After the review round ends (the fix check included, for any reason), clean up the gate marker:
 ```bash
 source "${CLAUDE_PLUGIN_ROOT}/scripts/platform/detect.sh"
 if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
@@ -94,10 +87,10 @@ if qq_session_id; then rm -f "$QQ_TEMP_DIR/review-gate-$QQ_SESSION_ID"; fi
 
 ## Handoff
 
-After the review loop ends, recommend the next step, and list every "Needs the user's decision" entry this run added (also in `--auto` mode; don't wait for answers):
+After the review round ends, recommend the next step, and list every "Needs the user's decision" entry this run added (also in `--auto` mode; don't wait for answers):
 
 - **Review passed, plan is solid** → "Plan looks good. Want to run `/qq:execute <path>` to start implementing?"
-- **Issues were found and fixed** → "Plan revised. Want to run `/qq:execute <path>`, or another review round?"
+- **Issues were found and fixed** → "Plan revised. Want to run `/qq:execute <path>`?"
 
 **`--auto` mode:** run `qq-execute-checkpoint.py pipeline-advance --project . --completed-skill "/qq:claude-plan-review" --next-skill "/qq:execute"`, then invoke `/qq:execute <path> --auto`.
 

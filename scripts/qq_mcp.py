@@ -150,7 +150,7 @@ GENERIC_TOOL_DEFINITIONS: dict[str, dict[str, Any]] = {
         "description": (
             "Run a structured code review and return findings classified by severity. "
             "This is a one-shot tool: it returns the reviewer's raw findings. "
-            "The full verification loop (gate, subagents, fix, retry) is available in Claude Code skills only."
+            "The full review round (gate, verification subagents, fixes and their proof) is available in Claude Code skills only."
         ),
         "inputSchema": {
             "type": "object",

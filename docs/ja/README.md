@@ -36,7 +36,7 @@ Edit .cs/.gd/.cpp file
 - **エンジンブリッジ** ―― Unity は公式 Unity CLI（tykit がまだ入っているプロジェクトでのみ tykit にフォールバック）、`godot_bridge.py`、`unreal_bridge.py`、`sbox_bridge.py`。コンパイル、テスト、コンソール、find / inspect ―― 検証された実行であって、盲目的なファイル書き込みではない。
 - **ランタイムデータ** ―― `.qq/runs/*.json`（生の実行ログ）、`.qq/state/*.json`（最新のコンパイル / テストステート）、`.qq/state/session-decisions.json`（クロススキル決定ジャーナル）、`.qq/telemetry/`。プレーン JSON で、セッションを跨いでどのエージェントからも読める。
 
-コードレビューには 2 つの対称モードがあり、同じ検証ループを共有する：**Codex レビュー**（`code-review.sh` → `codex exec`、クロスモデル）と **Claude レビュー**（`claude-review.sh` → `claude -p`、シングルモデル）。それぞれが指摘を生成し、独立した検証サブエージェントが各指摘を実際のソースと照合してオーバーエンジニアリングをチェックする ―― クリーンになるまで最大 5 ラウンド。統一レビューゲート（`scripts/hooks/review-gate.sh`）はすべての検証サブエージェントが完了するまで編集をブロックする（3 フィールド形式：`<ts>:<completed>:<expected>`）。MCP は非 Claude ホスト向けに ワンショットの `qq_code_review` と `qq_plan_review` ツールを公開する。
+コードレビューには 2 つの対称モードがあり、同じ検証ステップを共有する：**Codex レビュー**（`code-review.sh` → `codex exec`、クロスモデル）と **Claude レビュー**（`claude-review.sh` → `claude -p`、シングルモデル）。それぞれが指摘を生成し、独立した検証サブエージェントが各指摘を実際のソースと照合してオーバーエンジニアリングをチェックする ―― 1 つの作業ブロックにつきレビューは 1 ラウンドのみ。Critical はレッドライン（クラッシュやハング、セーブなど永続データの消失や破損、コア機能が使えない、ユーザーの決定と逆の挙動）に限る。レッドラインの修正は、修正前に失敗し修正後に通るテストと実際の実行 1 回で証明し、もう 1 ラウンドのレビューには回さない。セーブ形式、課金、ユーザーデータを失いうるコードの修正だけは、レビュアーが修正箇所だけを 1 回確認する。統一レビューゲート（`scripts/hooks/review-gate.sh`）はすべての検証サブエージェントが完了するまで編集をブロックする（3 フィールド形式：`<ts>:<completed>:<expected>`）。MCP は非 Claude ホスト向けに ワンショットの `qq_code_review` と `qq_plan_review` ツールを公開する。
 
 詳細は [Architecture Overview](../dev/architecture/overview.md)、[Hook System](../en/hooks.md)、[Cross-Model Review](../en/cross-model-review.md)、[Worktrees](../en/worktrees.md) を参照。
 
@@ -122,9 +122,9 @@ rm -rf /tmp/qq
 
 | コマンド | 説明 |
 |---------|------|
-| `/qq:codex-code-review` | クロスモデル：Codex がレビュー、Claude が検証（最大 5 ラウンド） |
+| `/qq:codex-code-review` | クロスモデル：Codex がレビュー、Claude が検証（1 ラウンド、修正はテストで証明） |
 | `/qq:codex-plan-review` | クロスモデル計画 / 設計レビュー |
-| `/qq:claude-code-review` | Claude 単独の深いコードレビュー（自動修正ループ付き） |
+| `/qq:claude-code-review` | Claude 単独の深いコードレビュー（1 ラウンドで修正まで） |
 | `/qq:claude-plan-review` | Claude 単独の計画 / 設計レビュー |
 | `/qq:best-practice` | アンチパターンとパフォーマンス問題のクイックスキャン |
 | `/qq:self-review` | 最近のスキル / 設定変更をレビュー |

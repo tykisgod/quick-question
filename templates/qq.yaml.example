@@ -20,11 +20,14 @@ enabled_rules:
 trust_level: trusted
 
 # workflow: how heavy the process is.
-#   heavy-review   - Heavy Review (default): design / plan / code review loops, each finding verified
-#                    by a subagent behind the review gate.
+#   heavy-review   - Heavy Review (default): design, every plan and code reviewed in one round each, each
+#                    finding verified by a subagent behind the review gate.
 #   prototype-loop - Prototype Loop: the user approves a numbered acceptance checklist, every slice starts
-#                    with a failing check, code is reviewed once, an independent agent checks the checklist
-#                    at the end. Turns the review_gate hook off. Not the same as work_mode: prototype.
+#                    with a failing check, code is reviewed once and verified by the main agent, an
+#                    independent agent checks the checklist at the end. Turns the review_gate hook off.
+#                    Not the same as work_mode: prototype.
+# Both review a block of work once: Critical means a red line, red-line fixes are proven by a test and a
+# real run, not by another round.
 # A personal preference belongs in .qq/local.yaml, so teammates keep their own.
 workflow: heavy-review
 

@@ -2,14 +2,16 @@
 
 qq has two workflows, picked by the `workflow` config key:
 
-- **`heavy-review`** (Heavy Review, the default): every skill runs as its own file describes, with design and plan review loops, per-phase review subagents, and code review loops whose findings are each verified by a subagent behind the review gate.
-- **`prototype-loop`** (Prototype Loop): the rules below. The user approves a numbered acceptance checklist, every slice of work starts with a failing check, code is reviewed once, and an agent that did not do the work checks the checklist at the end.
+- **`heavy-review`** (Heavy Review, the default): every skill runs as its own file describes: a post-design review, a review of every plan, per-phase review subagents, and a code review whose findings are each verified by a subagent behind the review gate.
+- **`prototype-loop`** (Prototype Loop): the rules below. The user approves a numbered acceptance checklist, every slice of work starts with a failing check, the main agent verifies the review findings itself, and an agent that did not do the work checks the checklist at the end.
+
+Both review each block of work in one round: `[Critical]` means a red line, a red-line fix is proven by a test and a real run instead of another round, and only fixes in the riskiest code get one fix check (the code review skills' steps d and e).
 
 This is not `work_mode: prototype`. That work mode skips design and plan; the prototype loop keeps both but makes them short, and changes how review and execution run.
 
 **Which workflow applies:** `--workflow <name>` in the skill's arguments wins (a `--auto` pipeline passes it when it resumes a step); otherwise run `qq-config.py field workflow`. Exit code 2 means `qq.yaml` or `.qq/local.yaml` is broken: report the error and stop.
 
-**What is off:** the `review_gate` hook is dropped from `enabled_hooks` under this workflow, so review scripts open no gate, unless the project names it in `hooks.enable`. Findings are verified by the main agent, not by one subagent each, and no review loops. If a project did re-enable the gate, verify findings with subagents as the review skill's own verification step says, still for one round only.
+**What is off:** the `review_gate` hook is dropped from `enabled_hooks` under this workflow, so review scripts open no gate, unless the project names it in `hooks.enable`. Findings are verified by the main agent, not by subagents. If a project did re-enable the gate, verify findings with subagents as the review skill's own verification step says, still for one round only.
 
 ## The acceptance checklist
 
@@ -52,7 +54,7 @@ Before writing the checklist, look up how others have done it: a short look-up, 
 
 Present the checklist and wait for the user to approve it. This is the only hard stop of the workflow, and it applies with `--auto` too: write the user's words into the `Approved:` line, and only then move on. With `--auto`, before you wait, stop any pipeline still running in this checkout: otherwise the Stop hook keeps pushing its next skill and tells you not to ask the user. Run `qq-execute-checkpoint.py pipeline-clear --project . --status abandoned` (harmless when there is none). The new pipeline starts after the approval: run `qq-execute-checkpoint.py pipeline-start --project . --type feature --current-skill "/qq:design" --workflow prototype-loop --branch "$(git branch --show-current)"`, then the `--auto` handoff of `/qq:design` step 9 (its `pipeline-advance` records the design doc for the later steps). Without `--auto`, recommend `/qq:plan`.
 
-**`/qq:post-design-review`** is not part of this workflow. If the user invokes it directly, run one review round, verify the findings yourself, and stop; no re-review loop.
+**`/qq:post-design-review`** is not part of this workflow. If the user invokes it directly, run one review round, verify the findings yourself, and stop.
 
 ## Plan
 
@@ -75,7 +77,7 @@ Every checklist item is covered by a slice or sits under "Not doing" with the us
 
 Send the plan to review (one round of `/qq:codex-plan-review` or `/qq:claude-plan-review`) only when it touches save data or another persisted format, threading, or a public interface other modules call: those are hard to undo. Otherwise hand off straight to `/qq:execute`. With `--auto`, either way run the `pipeline-advance` of `/qq:plan` §6 (with `--plan-doc` and `--design-doc`) naming the review skill or `/qq:execute` as `--next-skill`, then invoke it with `--auto`.
 
-**Plan review skills** under this workflow: one round, with `--workflow prototype-loop` passed to the review script so it opens no review gate. Verify the Critical and Moderate findings yourself against the plan and the code, fix the confirmed ones, and hand off to `/qq:execute` without a second round.
+**Plan review skills** under this workflow: one round, with `--workflow prototype-loop` passed to the review script so it opens no review gate. Verify the Critical and Moderate findings yourself against the plan and the code, fix the confirmed ones (a revision in the riskiest parts gets the skill's one fix check, step 2e, with `--workflow prototype-loop` too; verify its answer yourself), and hand off to `/qq:execute` without a second round.
 
 ## Execute
 
@@ -97,7 +99,7 @@ When all slices are done and the work has a write-back list, merge it into the s
 
 1. Run the review script once, with the same scope selection and `--spec` rules as the skill, plus `--workflow prototype-loop` so it opens no review gate whatever the config says.
 2. Verify each Critical and Moderate finding, and each Missing, Wrong and Unrequested `[Spec]` item, yourself against the code. Present the verdicts.
-3. Fix the confirmed ones under the skill's fix rules (protections, added restrictions and scope cuts stay the user's call), then run the checks that cover the fixed code. No second round.
+3. Fix the confirmed ones under the skill's fix rules (`[Critical]` means a red line; protections, added restrictions and scope cuts stay the user's call), then run the checks that cover the fixed code. Prove each red-line fix, and in the riskiest code run the one fix check, as the skill's steps d and e say (the check with `--workflow prototype-loop` too; verify its answer yourself). No second round.
 4. Record the review so `/qq:go` stops recommending it: `qq-run-record.py record --project . --stage review_gate --command "/qq:<this skill>" --status verified --state-only`.
 5. If this review finishes the plan's work, run the closeout below. Then hand off to `/qq:test`; with `--auto`, `pipeline-advance` to it and invoke `/qq:test --auto`.
 

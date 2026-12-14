@@ -1,6 +1,6 @@
 # Architecture Overview
 
-qq is the agent control plane for game-dev work — a Claude Code plugin **and** an engine-agnostic runtime. It supports Unity, Godot, Unreal, and S&box, providing artifact-driven control (`/qq:go`), auto-compile hooks, test pipelines, deterministic policy checks (`qq-policy-check.sh`), cross-skill decision journaling (`session-decisions.json`), and dual-mode (Codex + Claude) code review with a verification loop. Although Claude Code gets the deepest integration, the runtime core is agent-agnostic — Codex CLI, Cursor, Continue, and any MCP-compatible host can use the same scripts and bridges through HTTP and MCP.
+qq is the agent control plane for game-dev work — a Claude Code plugin **and** an engine-agnostic runtime. It supports Unity, Godot, Unreal, and S&box, providing artifact-driven control (`/qq:go`), auto-compile hooks, test pipelines, deterministic policy checks (`qq-policy-check.sh`), cross-skill decision journaling (`session-decisions.json`), and dual-mode (Codex + Claude) code review with subagent verification, one round per block. Although Claude Code gets the deepest integration, the runtime core is agent-agnostic — Codex CLI, Cursor, Continue, and any MCP-compatible host can use the same scripts and bridges through HTTP and MCP.
 
 ## Four-Layer Architecture
 

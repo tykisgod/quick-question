@@ -10,7 +10,11 @@
 #   qq_review_spec_section <path>...    -> code review, only with --spec
 #
 # 默认标准之外的几段永远附在审查提示后面，不放进可被 --prompt / 第二个参数整段替换的默认标准里：
-# 第二轮起各技能会传自定义提示（「按第一轮同样的标准…」），默认标准里的条目会被一并换掉。
+# 各技能会传自定义提示（大块活每块的 Focus on / Critical only when；最要命那几类修完后的那一次修复核对，只问修对没有），
+# 默认标准里的条目会被一并换掉。
+#
+# 默认标准里 [Critical] 只认红线（崩溃卡死、丢失或写坏存档等持久化数据、核心功能用不了、和用户定了的做反），
+# 与各审查技能里的写法一致：一块只审一轮，红线问题修完靠先红后绿的测试加真跑一遍证明，不再交一轮审查。
 #
 # 出处检查只管三类（保护、额外加的限制、砍范围），而且只认用户本人的话：
 # 「作者自拍」、agent 自己记的决策日志、没引用户原话的旧文档都不算——否则标一句就能过审，等于没管。
@@ -28,6 +32,7 @@ Review criteria:
 5. Style: Violations of project coding standards (see below)
 
 Classify each finding by severity: [Critical] [Moderate] [Suggestion]
+[Critical] is only for a red line: the change crashes or hangs; loses or corrupts saved or persisted data; stops a core feature from working; or does the opposite of what the user decided. Everything else, however worth fixing, is [Moderate] or [Suggestion].
 For each finding, cite the specific file and line range.
 For anything you're unsure about, mark it [Uncertain] — do NOT guess.
 Be concise. Only output review findings.
@@ -45,6 +50,7 @@ Review criteria:
 4. Feasibility: Can this be implemented as described without hidden blockers?
 
 Classify each finding by severity: [Critical] [Moderate] [Suggestion]
+[Critical] is only for a red line: built as written, the plan would crash or hang, lose or corrupt saved or persisted data, leave a core feature unusable, or do the opposite of what the user decided. Everything else, however worth fixing, is [Moderate] or [Suggestion]. The provenance check below sets its own severity.
 For anything you're unsure about, mark it [Uncertain] — do NOT guess.
 Be concise. Only output review findings, nothing else.
 EOF

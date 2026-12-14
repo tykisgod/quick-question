@@ -93,7 +93,7 @@ Four layers cooperate:
 - **Engine bridges** — the official Unity CLI for Unity (tykit only as a fallback in projects that still have it), `godot_bridge.py`, `unreal_bridge.py`, `sbox_bridge.py`. Compile, test, console, find / inspect — verified execution, not blind file writes.
 - **Runtime data** — `.qq/runs/*.json` (raw run logs), `.qq/state/*.json` (latest compile / test state), `.qq/state/session-decisions.json` (cross-skill decision journal), `.qq/telemetry/`. Plain JSON, readable by any agent across sessions.
 
-For code review, two symmetric modes share the same verification loop: **Codex review** (`code-review.sh` → `codex exec`, cross-model) and **Claude review** (`claude-review.sh` → `claude -p`, single-model). Each produces findings, then independent verification subagents check every finding against actual source and flag over-engineering — up to 5 rounds until clean. The unified review gate (`scripts/hooks/review-gate.sh`) blocks edits until all verification subagents complete (three-field format: `<ts>:<completed>:<expected>`). MCP exposes one-shot `qq_code_review` and `qq_plan_review` tools for non-Claude hosts.
+For code review, two symmetric modes share the same verification step: **Codex review** (`code-review.sh` → `codex exec`, cross-model) and **Claude review** (`claude-review.sh` → `claude -p`, single-model). Each produces findings, then independent verification subagents check every finding against actual source and flag over-engineering — one round per block of work. Only red lines count as Critical (a crash or hang, lost or corrupted saved data, a core feature that stops working, the opposite of what the user decided); each red-line fix is proven by a test that fails before the fix and passes after it plus a real run, not by another round, and only fixes in save formats, payments, or code that can lose user data go back to the reviewer once. The unified review gate (`scripts/hooks/review-gate.sh`) blocks edits until all verification subagents complete (three-field format: `<ts>:<completed>:<expected>`). MCP exposes one-shot `qq_code_review` and `qq_plan_review` tools for non-Claude hosts.
 
 See [Architecture Overview](docs/dev/architecture/overview.md), [Hook System](docs/en/hooks.md), [Cross-Model Review](docs/en/cross-model-review.md), and [Worktrees](docs/en/worktrees.md) for layer-by-layer detail.
 
@@ -271,9 +271,9 @@ If 1–3 improved and 4 is tolerable, scale up. If 4 dominates, drop the project
 
 | Command | Description |
 |---------|-------------|
-| `/qq:codex-code-review` | Cross-model: Codex reviews, Claude verifies (max 5 rounds) |
+| `/qq:codex-code-review` | Cross-model: Codex reviews, Claude verifies (one round; fixes proven by tests) |
 | `/qq:codex-plan-review` | Cross-model plan / design review |
-| `/qq:claude-code-review` | Claude-only deep code review with auto-fix loop |
+| `/qq:claude-code-review` | Claude-only deep code review, one round with fixes |
 | `/qq:claude-plan-review` | Claude-only plan / design review |
 | `/qq:best-practice` | Quick scan for anti-patterns and performance issues |
 | `/qq:self-review` | Review recent skill / config changes |
@@ -410,7 +410,7 @@ Edit .cs/.gd/.cpp file
 - **引擎桥接** —— Unity 走官方 Unity CLI（还装着 tykit 的项目才回落到 tykit）、`godot_bridge.py`、`unreal_bridge.py`、`sbox_bridge.py`。编译、测试、控制台、find / inspect——经过验证的执行，而非盲目文件写入。
 - **运行时数据** —— `.qq/runs/*.json`（原始运行日志）、`.qq/state/*.json`（最新编译/测试状态）、`.qq/state/session-decisions.json`（跨 skill 决策日志）、`.qq/telemetry/`。纯 JSON，任何 agent 都能跨会话读取。
 
-代码审阅有两种对称模式共享相同的验证循环：**Codex 审阅**（`code-review.sh` → `codex exec`，跨模型）和 **Claude 审阅**（`claude-review.sh` → `claude -p`，单模型）。每种都产出发现，然后独立的验证子 agent 对照实际源码逐条检查并标记过度设计——最多 5 轮直到通过。统一审阅门（`scripts/hooks/review-gate.sh`）在所有验证子 agent 完成前阻止编辑（三字段格式：`<ts>:<completed>:<expected>`）。MCP 为非 Claude 宿主提供一次性 `qq_code_review` 和 `qq_plan_review` 工具。
+代码审阅有两种对称模式共享相同的核实步骤：**Codex 审阅**（`code-review.sh` → `codex exec`，跨模型）和 **Claude 审阅**（`claude-review.sh` → `claude -p`，单模型）。每种都产出发现，然后独立的验证子 agent 对照实际源码逐条检查并标记过度设计——每块活只审一轮。严重只认红线（崩溃卡死、丢失或写坏存档、核心功能用不了、和用户定了的做反）；红线问题修完，靠一条先在旧代码上红、修完转绿的测试加上真跑一遍来证明，不再交一轮审查；只有存档格式、付款、会丢用户数据这三类，修完让审查人只看修的那几处一次。统一审阅门（`scripts/hooks/review-gate.sh`）在所有验证子 agent 完成前阻止编辑（三字段格式：`<ts>:<completed>:<expected>`）。MCP 为非 Claude 宿主提供一次性 `qq_code_review` 和 `qq_plan_review` 工具。
 
 详见 [架构总览](docs/dev/architecture/overview.md)、[Hook 系统](docs/zh-CN/hooks.md)、[跨模型审阅](docs/zh-CN/cross-model-review.md) 和 [并行 Worktree](docs/zh-CN/worktrees.md)。
 
@@ -588,9 +588,9 @@ work_mode: feature
 
 | 命令 | 描述 |
 |------|------|
-| `/qq:codex-code-review` | 跨模型：Codex 审阅，Claude 验证（最多 5 轮） |
+| `/qq:codex-code-review` | 跨模型：Codex 审阅，Claude 验证（审一轮，修完靠测试证明） |
 | `/qq:codex-plan-review` | 跨模型计划/设计审阅 |
-| `/qq:claude-code-review` | Claude 单模型深度代码审阅，自动修复循环 |
+| `/qq:claude-code-review` | Claude 单模型深度代码审阅，审一轮并修复 |
 | `/qq:claude-plan-review` | Claude 单模型计划/设计审阅 |
 | `/qq:best-practice` | 快速扫描反模式和性能问题 |
 | `/qq:self-review` | 审阅最近的 skill / 配置变更 |

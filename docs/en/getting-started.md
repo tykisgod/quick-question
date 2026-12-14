@@ -91,8 +91,10 @@ Three knobs control how much ceremony qq applies:
 
 | Workflow | How the skills run |
 |----------|--------------------|
-| `heavy-review` (default) | Full design doc and implementation plan; review loops of up to 5 rounds, every finding checked by a verification subagent; the review gate is on |
+| `heavy-review` (default) | Full design doc and implementation plan; every plan reviewed; one review round per block, every finding checked by a verification subagent; the review gate is on |
 | `prototype-loop` | An acceptance checklist you approve, then a slice list; each slice starts with a failing check; one review round, verified by the main agent; an agent that did not do the work checks the result against the checklist; no review gate unless `hooks.enable` names `review_gate` |
+
+Both review each block of work once: only red lines count as Critical (a crash or hang, lost or corrupted saved data, a core feature that stops working, the opposite of what you decided), and a red-line fix is proven by a test that fails before it and passes after it plus a real run, not by another round.
 
 `workflow: prototype-loop` is not `work_mode: prototype`: the work mode skips design and plan altogether, the workflow keeps them short. A skill's `--workflow <name>` argument overrides the configured workflow for that run.
 

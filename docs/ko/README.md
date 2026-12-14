@@ -36,7 +36,7 @@ Edit .cs/.gd/.cpp file
 - **엔진 브리지** ―― Unity는 공식 Unity CLI(tykit이 아직 설치된 프로젝트에서만 tykit으로 폴백), `godot_bridge.py`, `unreal_bridge.py`, `sbox_bridge.py`. 컴파일, 테스트, 콘솔, find / inspect ―― 검증된 실행이지 맹목적인 파일 쓰기가 아니다.
 - **런타임 데이터** ―― `.qq/runs/*.json`(원시 실행 로그), `.qq/state/*.json`(최신 컴파일/테스트 상태), `.qq/state/session-decisions.json`(크로스 스킬 결정 저널), `.qq/telemetry/`. 일반 JSON으로 어떤 에이전트든 세션을 가로질러 읽을 수 있다.
 
-코드 리뷰의 경우 두 가지 대칭 모드가 같은 검증 루프를 공유한다: **Codex 리뷰**(`code-review.sh` → `codex exec`, 크로스 모델)와 **Claude 리뷰**(`claude-review.sh` → `claude -p`, 단일 모델). 각각이 발견을 생성한 다음, 독립된 검증 서브에이전트가 모든 발견을 실제 소스와 대조하고 오버엔지니어링을 표시한다 ―― 깨끗해질 때까지 최대 5라운드. 통합 리뷰 게이트(`scripts/hooks/review-gate.sh`)는 모든 검증 서브에이전트가 완료될 때까지 편집을 차단한다(3-필드 형식: `<ts>:<completed>:<expected>`). MCP는 비-Claude 호스트 용으로 일회성 `qq_code_review`와 `qq_plan_review` 도구를 노출한다.
+코드 리뷰의 경우 두 가지 대칭 모드가 같은 검증 단계를 공유한다: **Codex 리뷰**(`code-review.sh` → `codex exec`, 크로스 모델)와 **Claude 리뷰**(`claude-review.sh` → `claude -p`, 단일 모델). 각각이 발견을 생성한 다음, 독립된 검증 서브에이전트가 모든 발견을 실제 소스와 대조하고 오버엔지니어링을 표시한다 ―― 작업 블록 하나당 리뷰는 한 라운드뿐이다. Critical은 레드라인(크래시나 멈춤, 세이브 등 영구 데이터의 손실이나 손상, 핵심 기능 사용 불가, 사용자가 정한 것과 반대로 동작)에만 쓴다. 레드라인 수정은 수정 전에 실패하고 수정 후에 통과하는 테스트와 실제 실행 한 번으로 증명하며, 리뷰를 한 라운드 더 돌리지 않는다. 세이브 형식, 결제, 사용자 데이터를 잃을 수 있는 코드의 수정만 리뷰어가 수정한 부분만 한 번 확인한다. 통합 리뷰 게이트(`scripts/hooks/review-gate.sh`)는 모든 검증 서브에이전트가 완료될 때까지 편집을 차단한다(3-필드 형식: `<ts>:<completed>:<expected>`). MCP는 비-Claude 호스트 용으로 일회성 `qq_code_review`와 `qq_plan_review` 도구를 노출한다.
 
 자세한 내용은 [Architecture Overview](../dev/architecture/overview.md), [Hook System](../en/hooks.md), [Cross-Model Review](../en/cross-model-review.md), [Worktrees](../en/worktrees.md) 참조.
 
@@ -122,9 +122,9 @@ rm -rf /tmp/qq
 
 | 커맨드 | 설명 |
 |--------|------|
-| `/qq:codex-code-review` | 크로스 모델: Codex가 리뷰하고 Claude가 검증 (최대 5라운드) |
+| `/qq:codex-code-review` | 크로스 모델: Codex가 리뷰하고 Claude가 검증 (한 라운드, 수정은 테스트로 증명) |
 | `/qq:codex-plan-review` | 크로스 모델 계획/설계 리뷰 |
-| `/qq:claude-code-review` | Claude 단독 심층 코드 리뷰 (자동 수정 루프 포함) |
+| `/qq:claude-code-review` | Claude 단독 심층 코드 리뷰 (한 라운드에 수정까지) |
 | `/qq:claude-plan-review` | Claude 단독 계획/설계 리뷰 |
 | `/qq:best-practice` | 안티패턴 및 성능 이슈 빠른 스캔 |
 | `/qq:self-review` | 최근 스킬/설정 변경 리뷰 |

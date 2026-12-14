@@ -36,7 +36,7 @@ Edit .cs/.gd/.cpp file
 - **引擎桥接** —— Unity 走官方 Unity CLI（还装着 tykit 的项目才回落到 tykit）、`godot_bridge.py`、`unreal_bridge.py`、`sbox_bridge.py`。编译、测试、控制台、find / inspect——经过验证的执行，而非盲目文件写入。
 - **运行时数据** —— `.qq/runs/*.json`（原始运行日志）、`.qq/state/*.json`（最新编译/测试状态）、`.qq/state/session-decisions.json`（跨 skill 决策日志）、`.qq/telemetry/`。纯 JSON，任何 agent 都能跨会话读取。
 
-代码审阅有两种对称模式共享相同的验证循环：**Codex 审阅**（`code-review.sh` → `codex exec`，跨模型）和 **Claude 审阅**（`claude-review.sh` → `claude -p`，单模型）。每种都产出发现，然后独立的验证子 agent 对照实际源码逐条检查并标记过度设计——最多 5 轮直到通过。统一审阅门（`scripts/hooks/review-gate.sh`）在所有验证子 agent 完成前阻止编辑（三字段格式：`<ts>:<completed>:<expected>`）。MCP 为非 Claude 宿主提供一次性 `qq_code_review` 和 `qq_plan_review` 工具。
+代码审阅有两种对称模式共享相同的核实步骤：**Codex 审阅**（`code-review.sh` → `codex exec`，跨模型）和 **Claude 审阅**（`claude-review.sh` → `claude -p`，单模型）。每种都产出发现，然后独立的验证子 agent 对照实际源码逐条检查并标记过度设计——每块活只审一轮。严重只认红线（崩溃卡死、丢失或写坏存档、核心功能用不了、和用户定了的做反）；红线问题修完，靠一条先在旧代码上红、修完转绿的测试加上真跑一遍来证明，不再交一轮审查；只有存档格式、付款、会丢用户数据这三类，修完让审查人只看修的那几处一次。统一审阅门（`scripts/hooks/review-gate.sh`）在所有验证子 agent 完成前阻止编辑（三字段格式：`<ts>:<completed>:<expected>`）。MCP 为非 Claude 宿主提供一次性 `qq_code_review` 和 `qq_plan_review` 工具。
 
 详见 [架构总览](../dev/architecture/overview.md)、[Hook 系统](hooks.md)、[跨模型审阅](cross-model-review.md) 和 [并行 Worktree](worktrees.md)。
 
@@ -214,9 +214,9 @@ work_mode: feature
 
 | 命令 | 描述 |
 |------|------|
-| `/qq:codex-code-review` | 跨模型：Codex 审阅，Claude 验证（最多 5 轮） |
+| `/qq:codex-code-review` | 跨模型：Codex 审阅，Claude 验证（审一轮，修完靠测试证明） |
 | `/qq:codex-plan-review` | 跨模型计划/设计审阅 |
-| `/qq:claude-code-review` | Claude 单模型深度代码审阅，自动修复循环 |
+| `/qq:claude-code-review` | Claude 单模型深度代码审阅，审一轮并修复 |
 | `/qq:claude-plan-review` | Claude 单模型计划/设计审阅 |
 | `/qq:best-practice` | 快速扫描反模式和性能问题 |
 | `/qq:self-review` | 审阅最近的 skill / 配置变更 |

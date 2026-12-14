@@ -12,11 +12,9 @@ Respond in the user's preferred language (detect from their recent messages, or 
 
 Look back at the files changed in the most recent interaction and list them (file paths + one-line summary of each change).
 
-### 2. Review Loop
+### 2. Review Round
 
-Loop automatically until there are no `[Critical]` issues in the review, or 5 rounds are completed.
-
-Output `=== Round N/5 ===` at the start of each round.
+One round: review, fix, prove the fixes by running them. Don't dispatch the review again on the fixed files; only fixes in the riskiest files go back to a reviewer, once (c).
 
 #### a. Dispatch review subagent
 
@@ -30,19 +28,22 @@ Dispatch a subagent (`subagent_type: "general-purpose"`, `model: "opus"`) with a
    - **Omissions** — are there related files that should have been updated but were missed
    - **Redundancy** — unnecessary blank lines, duplicate content
    - **Naming** — are renamed symbols/paths consistent everywhere
-4. Required output format: classify each finding as `[Critical]`, `[Moderate]`, or `[Suggestion]` with file path, line number, and explanation
+4. Required output format: classify each finding as `[Critical]`, `[Moderate]`, or `[Suggestion]` with file path, line number, and explanation. `[Critical]` is only for a red line: the change makes a command, hook, or skill crash or hang, loses or corrupts saved or persisted data, leaves a feature unusable, or does the opposite of what the user decided
 
 #### b. Fix confirmed issues
 
-- For each `[Critical]` issue: fix immediately
+- For each `[Critical]` issue (a red line; one that is none is handled as `[Moderate]`): fix immediately, then prove the fix by running it, not by reviewing it again: a check that fails before the fix and passes after it (a test, or the self-test that covers the file), plus one real run of what the file drives (the command, hook, or script) with what you saw
 - For each `[Moderate]` issue: fix at discretion
 - `[Suggestion]` items: note but do not fix unless trivial
 
-#### c. Determine whether to continue
+#### c. Fix check (riskiest files only)
 
-- If this round had `[Critical]` issues fixed → start next round (back to a)
-- If no `[Critical]` issues → output "Review passed" and proceed to cleanup
-- If 5 rounds completed → output final status and proceed to cleanup
+Only when a fixed `[Critical]` sits in a save or persisted format, payments, or code that can lose or corrupt user data: dispatch the review subagent once more with only the fixed files and the fixed findings, asking only whether each one is now fixed, with no new findings. It is not a new round, and it runs once: a fix it shows wrong is fixed again and proven as in b, without another check.
+
+#### d. Close the round
+
+- No `[Critical]` still open → output "Review passed" and proceed to cleanup
+- Otherwise → output the final status, naming each `[Critical]` still open, and proceed to cleanup
 
 ### 3. Clean up
 
@@ -54,8 +55,8 @@ if qq_session_id; then rm -f "$QQ_TEMP_DIR/claude-skill-modified-marker-$QQ_SESS
 
 ## Handoff
 
-After the review loop ends, recommend the next step:
+After the review round ends, recommend the next step:
 
 - **Review passed, no issues** → "All clean. Ready to `/qq:commit-push`?"
-- **Issues were found and fixed** → "Fixed N issues across M rounds. Want to `/qq:commit-push`?"
-- **5 rounds exhausted with remaining issues** → "Some issues remain after 5 rounds. Please review manually before committing."
+- **Issues were found and fixed** → "Fixed N issues. Want to `/qq:commit-push`?"
+- **Issues still open** → "Some issues are still open: <list>. Please review manually before committing."

@@ -88,14 +88,16 @@ Policy `feature`/`hardening` auto-adds `workflow-review` + `hooks-review-gate`; 
 
 | Step | `heavy-review` (Heavy Review, default) | `prototype-loop` (Prototype Loop) |
 |---|---|---|
-| Design | Full design doc, then the post-design-review loop | A short look-up of public practice (talks, engineering blogs, official docs; reference games only for similar features) written into a References section, then a numbered acceptance checklist (an outcome with a number; what you get, where to see it, what is not done, when it is done). The user approves it: the only hard stop, `--auto` starts after it |
+| Design | Full design doc, then one post-design review | A short look-up of public practice (talks, engineering blogs, official docs; reference games only for similar features) written into a References section, then a numbered acceptance checklist (an outcome with a number; what you get, where to see it, what is not done, when it is done). The user approves it: the only hard stop, `--auto` starts after it |
 | Plan | Full implementation plan | A slice list; each slice names the checklist items it covers, the check written first, and the files |
-| Plan review | Loop, up to 5 rounds | One round, only for hard-to-undo plans (save or persisted formats, threading, cross-module public interfaces) |
+| Plan review | One round, for every plan | One round, only for hard-to-undo plans (save or persisted formats, threading, cross-module public interfaces) |
 | Execute | Per-phase review subagents | Each slice: failing check first, then green; the checklist is re-read at every checkpoint. Work above execute's trivially-small line (more than 3 steps or 3 files, or any compilation) also reads the spec before each slice and merges its write-back list into the spec before the review |
-| Code review | Loop, up to 5 rounds; every finding verified by a subagent (one subagent may check a whole round's findings) | One round, verified by the main agent; then an agent that did not do the work checks the checklist item by item (above the trivially-small line also: the new tests catch bugs, the write-back list was merged, the question log) |
+| Code review | One round; every finding verified by a subagent (one subagent may check the whole round's findings) | One round, verified by the main agent; then an agent that did not do the work checks the checklist item by item (above the trivially-small line also: the new tests catch bugs, the write-back list was merged, the question log) |
 | Review gate | On | Off, unless `hooks.enable` names `review_gate` |
 
 The rules live in [`shared/prototype-loop.md`](../../shared/prototype-loop.md); each affected skill says at the top which section it follows. Not to be confused with `work_mode: prototype`, which skips design and plan altogether.
+
+Both workflows review each block of work once. Only red lines count as Critical: a crash or hang, lost or corrupted saved or persisted data, a core feature that stops working, the opposite of what the user decided. A red-line fix is proven by a test that fails before the fix and passes after it, plus a real run, not by another round. Only fixes in save or persisted formats, payments, or code that can lose or corrupt user data go back to the reviewer, once and for those fixes only; that check raises no new findings and is not a new round.
 
 `workflow` resolves like `trust_level`: `.qq/local.yaml` > `qq.yaml` > profile > default. A layer with an unknown value is skipped, so the layer below stays in effect, and a skill's `--workflow` argument wins over all of them. `qq-project-state.py` and `qq-config.py field workflow` report it (with `workflow_source`). Config is read on every call, so switching is one line in `.qq/local.yaml`, no restart; a running `--auto` pipeline keeps the workflow it started with.
 
