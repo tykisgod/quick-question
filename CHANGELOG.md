@@ -2,6 +2,12 @@
 
 All notable changes to quick-question are documented here.
 
+## [1.27.1] — 2026-12-23
+
+The review gate hooks no longer start a script when no gate is open. Every Edit, Write, Bash and Agent call and every turn end used to launch review-gate.sh only to find no gate file and exit; with a few dozen sessions on one machine that added up to several hundred process starts a minute. On macOS and Linux the hook command now checks for this session's gate file itself and starts review-gate.sh only when it exists; Windows still starts it every time. An open gate blocks and records exactly as before; test.sh checks both cases.
+
+
+
 ## [1.27.0] — 2026-12-14
 
 Reviews run one round per block in both workflows. [Critical] means a red line only: a crash or hang; lost or corrupted saved data, money or items; a core feature that stops working; the opposite of a decision the user made. Everything else is Moderate at most, and the default review prompts say so. A red-line fix is proven by running it, not by another round: a test that fails on the unfixed code and passes after the fix, plus a real run of the fixed path (for what no check can catch, such as how something looks or feels, the real run with a capture). Only fixes in save formats, payments, or code that can lose or corrupt user or player data get one fix check: the reviewer checks just those fixes, raises nothing new, and it does not count as a round. The code review skills record verified only when every red line is fixed and proven, record failed and stop --auto otherwise, and write the record, clear the review gate and its pending marker in one command. post-design-review and design no longer loop until the review comes back clean. shared/large-work.md §Round 2 becomes §Proving a fix. Wording that sends agents round after round (loops until no critical issues remain, max 5 rounds, Round N/5) is gone, and test.sh guards against it coming back.
