@@ -12,7 +12,7 @@
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh check",
+            "command": "case \"$OSTYPE\" in darwin*|linux*) [ -n \"$CLAUDE_CODE_SESSION_ID\" ] && [ ! -e \"${QQ_TEMP_DIR:-/tmp}/review-gate-$CLAUDE_CODE_SESSION_ID\" ] && exit 0;; esac; exec \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh\" check",
             "timeout": 5,
             "statusMessage": "Checking Review Gate..."
           }
@@ -40,7 +40,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh set",
+            "command": "case \"$OSTYPE\" in darwin*|linux*) [ -n \"$CLAUDE_CODE_SESSION_ID\" ] && [ ! -e \"${QQ_TEMP_DIR:-/tmp}/review-gate-$CLAUDE_CODE_SESSION_ID.announce\" ] && exit 0;; esac; exec \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh\" set",
             "timeout": 5
           }
         ]
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh count",
+            "command": "case \"$OSTYPE\" in darwin*|linux*) [ -n \"$CLAUDE_CODE_SESSION_ID\" ] && [ ! -e \"${QQ_TEMP_DIR:-/tmp}/review-gate-$CLAUDE_CODE_SESSION_ID\" ] && exit 0;; esac; exec \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh\" count",
             "timeout": 5
           }
         ]
@@ -67,7 +67,7 @@
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh stop",
+            "command": "case \"$OSTYPE\" in darwin*|linux*) [ -n \"$CLAUDE_CODE_SESSION_ID\" ] && [ ! -e \"${QQ_TEMP_DIR:-/tmp}/review-gate-$CLAUDE_CODE_SESSION_ID\" ] && exit 0;; esac; exec \"${CLAUDE_PLUGIN_ROOT}/scripts/hooks/review-gate.sh\" stop",
             "timeout": 2
           },
           {

@@ -939,6 +939,44 @@ else
 fi
 rm -rf "$HOOK_PATH_TMP" "$HOOK_PATH_CWD"
 
+# ── review gate: no process when there is no gate ──
+# 审查门挂在每条 Bash、每次改文件和收尾上，绝大多数会话从没立过门。原来每次都起 env、bash 再退；现在命令自己在 shell 里看一眼门文件，没有就退。
+echo -e "${CYAN}[gate] idle hook starts nothing${NC}"
+IDLE_TMP="$(mktemp -d)"
+mkdir -p "$IDLE_TMP/root/scripts/hooks" "$IDLE_TMP/tmp"
+printf '#!/bin/sh\necho "$1" >> "%s"\n' "$IDLE_TMP/ran" > "$IDLE_TMP/root/scripts/hooks/review-gate.sh"
+chmod +x "$IDLE_TMP/root/scripts/hooks/review-gate.sh"
+idle_bad="$($QQ_PY - "$SCRIPT_DIR/hooks/hooks.json" "$IDLE_TMP" <<'PY'
+import json, os, subprocess, sys
+hooks, tmp = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"], sys.argv[2]
+cmds = {h["command"].split()[-1]: h["command"] for ev in hooks.values() for g in ev for h in g["hooks"] if "review-gate.sh" in h["command"]}
+ran = os.path.join(tmp, "ran")
+
+def started(act, sid, files):
+    for f in os.listdir(tmp + "/tmp"):
+        os.unlink(f"{tmp}/tmp/{f}")
+    for f in files:
+        open(f"{tmp}/tmp/{f}", "w").close()
+    if os.path.exists(ran):
+        os.unlink(ran)
+    env = {**os.environ, "CLAUDE_PLUGIN_ROOT": tmp + "/root", "QQ_TEMP_DIR": tmp + "/tmp", "CLAUDE_CODE_SESSION_ID": sid}
+    r = subprocess.run(["bash", "-c", cmds[act]], env=env, input="{}", capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    return os.path.exists(ran) and open(ran).read().strip() == act
+
+quick = sys.platform in ("darwin", "linux")
+bad = [] if sorted(cmds) == ["check", "count", "set", "stop"] else ["hooks: " + " ".join(sorted(cmds))]
+for act in cmds:
+    mark = "review-gate-s1" + (".announce" if act == "set" else "")
+    for sid, files, want in (("s1", [], not quick), ("s1", ["review-gate-other"], not quick), ("s1", [mark], True), ("", [], True)):
+        if started(act, sid, files) != want:
+            bad.append(f"{act} sid={sid!r} files={files}: want {want}")
+print("; ".join(bad))
+PY
+)"
+if [[ -z "$idle_bad" ]]; then pass "review-gate hooks start no script without a gate, and still run with one"; else fail "review-gate idle guard: $idle_bad"; fi
+rm -rf "$IDLE_TMP"
+
 # ── review gate three-field format ──
 echo -e "${CYAN}[gate] three-field format${NC}"
 
@@ -9606,9 +9644,11 @@ g50_event() {   # g50_event <事件> <forward|reverse> <JSON 对象>：hooks.jso
   # reverse 倒着跑：排在后面的先跑完，等于并行时它们抢先了（Claude Code 同一事件的钩子是并行跑的）
   local cmds file arg
   cat > "$D1050_PYDIR/1.py" <<'PY'
-import json, sys
+import json, re, sys
 groups = json.load(open(sys.argv[1], encoding="utf-8"))["hooks"].get(sys.argv[2], [])
-commands = [hook["command"].replace("${CLAUDE_PLUGIN_ROOT}/", "") for group in groups for hook in group.get("hooks", [])]
+# 只取最后跑的那个脚本和参数：审查门的命令前面带着「没立门就直接退」
+commands = [" ".join(x for x in re.search(r'(scripts/[^\s"]+\.sh)"?\s*(\w*)$', hook["command"]).groups() if x)
+            for group in groups for hook in group.get("hooks", [])]
 print("\n".join(reversed(commands) if sys.argv[3] == "reverse" else commands))
 PY
   cmds="$($QQ_PY "$D1050_PYDIR/1.py" "$SCRIPT_DIR/hooks/hooks.json" "$1" "$2"
